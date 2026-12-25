@@ -44,6 +44,7 @@ class LocalOrderIntegrationTest {
     @Autowired OrderService orders;
     @Autowired InvoiceService invoices;
     @Autowired CreditService credits;
+    @Autowired com.sattva.service.impl.ConnectionService connections;
 
     @Test
     void supplierListsRetailerOrdersAndBothSeeDelivery() {
@@ -85,7 +86,21 @@ class LocalOrderIntegrationTest {
         request.setCartId(cart.getId());
         request.setDeliveryDate(LocalDate.now().plusDays(1));
         request.setDeliveryTimeSlot("Morning");
-        String orderId = place(request, retailer.getId());
+        String retailerId = retailer.getId(), supplierId = supplier.getId();
+        assertTrue(connections.getStatus(retailerId, supplierId).isEmpty());
+        var requested = connections.connect(retailerId, supplierId, "RETAILER");
+        em.flush(); em.clear();
+        assertEquals(com.sattva.enums.ConnectionStatus.PENDING, connections.getStatus(retailerId, supplierId).orElseThrow().getStatus());
+        assertEquals(requested.getId(), connections.connect(retailerId, supplierId, "RETAILER").getId());
+        connections.cancel(retailerId, supplierId, "RETAILER");
+        em.flush(); em.clear();
+        assertEquals(com.sattva.enums.ConnectionStatus.CANCELLED, connections.getStatus(retailerId, supplierId).orElseThrow().getStatus());
+        connections.connect(retailerId, supplierId, "RETAILER");
+        assertEquals(1, connections.getPendingRequests(supplierId).size());
+        connections.accept(retailerId, supplierId, "SUPPLIER");
+        em.flush(); em.clear();
+        assertEquals(com.sattva.enums.ConnectionStatus.ACCEPTED, connections.getStatus(retailerId, supplierId).orElseThrow().getStatus());
+        String orderId = place(request, retailerId);
         assertEquals(7, products.getProductById(product.getProductId()).getStockQuantity());
         var invoice = invoices.generateInvoice(supplier.getId(), orderId, 2.25);
         assertEquals(39.75, invoice.getTotalPrice(), 0.001);

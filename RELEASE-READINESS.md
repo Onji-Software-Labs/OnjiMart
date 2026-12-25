@@ -14,3 +14,10 @@ The core workflow is supplier listing, retailer checkout, stock confirmation, de
 ## Automated checks
 
 Run the frontend TypeScript check and Expo web export. Run the backend OtpChallengeTest and OrderFlowTest. To run LocalOrderIntegrationTest, set ONJI_TEST_DB_PASSWORD for the local MySQL preview account on 127.0.0.1:3307; test fixtures are rolled back. Use a separately generated non-production signing key in tests.
+
+## Connection acceptance
+
+- A new retailer-to-supplier request must persist across a refresh. Only the sender can cancel a pending request, only the recipient can accept it, and an accepted connection cannot be cancelled via the pending-request endpoint. A cancelled request can be sent again.
+- Checkout requires an accepted connection. It does not require the retailer or supplier to change any WhatsApp or account configuration for local fixture testing.
+- The local integration regression uses two synthetic businesses and exercises connect, refresh, cancel, resend, acceptance, order, fulfilment and invoice. This is independent of native device QA.
+- Do not open a PR, merge to main, or dispatch a release workflow just to test changes under ONJI. Existing GitHub workflows can trigger EAS Android builds and email a build link on main. Use non-distributing local tests unless the release path is intentionally approved. Browser checks are not native-device proof.

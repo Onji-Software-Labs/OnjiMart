@@ -40,6 +40,7 @@ class OrderFlowTest {
     @Mock private OrderRepository orders;
     @Mock private OrderItemRepository orderItems;
     @Mock private ProductRepository products;
+    @Mock private com.sattva.service.impl.ConnectionService connections;
     @Mock private AggregateOrderService aggregates;
     @Spy private ModelMapper mapper = new ModelMapper();
     @InjectMocks private OrderServiceImpl service;
@@ -75,6 +76,9 @@ class OrderFlowTest {
             return created[0];
         });
 
+        var link = new com.sattva.model.Connection();
+        link.setStatus(com.sattva.enums.ConnectionStatus.ACCEPTED);
+        when(connections.getStatus("retailer", "supplier")).thenReturn(Optional.of(link));
         var placed = service.createOrderFromCart(request, "retailer");
         assertEquals(request.getDeliveryDate(), placed.getDeliveryDate());
         assertEquals("Evening", placed.getDeliveryTimeSlot());

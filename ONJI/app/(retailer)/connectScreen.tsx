@@ -20,7 +20,8 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { secureStorage } from '@/lib/secureStorage';
 import axiosInstance from "@/lib/api/axiosConfig";
-import { useLocalSearchParams ,useRouter} from "expo-router";
+import { getConnectionStatus, sendConnectionRequest, cancelConnectionRequest, type ConnectionStatus } from "@/lib/api/connection";
+import { useFocusEffect,useLocalSearchParams,useRouter} from "expo-router";
 
 interface Supplier {
   name: string;
@@ -33,11 +34,16 @@ const windowWidth = Dimensions.get("window").width;
 
 const ConnectScreen = () => {
   const router = useRouter();
-  const { supplierId, businessId } = useLocalSearchParams();
+  const { supplierId, businessId } = useLocalSearchParams<{supplierId:string;businessId:string}>();
   console.log("SupplierId:", supplierId);
   console.log("BusinessId:", businessId);
 
-  const [connectionStatus, setConnectionStatus] = useState<string>("NONE");
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus | null>(null);
+  const [connectionError, setConnectionError] = useState("");
+  const [showCancel, setShowCancel] = useState(false);
+  const [connectionBusy, setConnectionBusy] = useState(false);
+  const connectionLock = useRef(false);
+  const [retryVersion, retryStatus] = useState(0);
   const [supplier, setSupplier] = useState<Supplier | null>(null);
 
   const [products, setProducts] = useState<any[]>([]);
@@ -111,98 +117,45 @@ const modalAnim = useRef(new Animated.Value(0)).current;
 
 }, [businessId]);
 
-      useEffect(() => {
-      const checkConnectionStatus = async () => {
-        try {
-          const retailerId = await secureStorage.getItem("userId");
+  useFocusEffect(React.useCallback(() => {
+    let active = true;
+    setConnectionStatus(null);
+    setConnectionError("");
+    setShowCancel(false);
+    if (supplierId) getConnectionStatus(supplierId)
+      .then(status => { if (active) setConnectionStatus(status); })
+      .catch(() => { if (active) setConnectionError("Could not check the connection. Try again."); });
+    return () => {active=false;};
+  }, [supplierId, retryVersion]));
 
-          const response = await axiosInstance.get(
-            "/api/connections/status",
-            {
-              params: {
-                retailerId,
-                supplierId,
-              },
-            }
-          );
-
-          const status = response?.data?.status;
-          const initiatedBy = response?.data?.initiatedBy;
-
-          if (status === "PENDING" && initiatedBy === "SUPPLIER") {
-            setConnectionStatus("RECEIVED_PENDING");
-          } else {
-            setConnectionStatus(status || "NONE");
-          }
-
-        } catch (error) {
-          console.log("Status check error:", error);
-        }
-      };
-
-      if (supplierId) {
-        checkConnectionStatus();
-      }
-    }, [supplierId]);
-
-
-  const handlePress = async () => {
-  try {
-
-    const retailerId = await secureStorage.getItem("userId");
-
-    console.log("Retailer:", retailerId);
-    console.log("Supplier:", supplierId);
-
-    if (connectionStatus === "NONE" || connectionStatus === "REJECTED" || connectionStatus==='CANCELLED') {
-
-      await axiosInstance.post("/api/connections/connect", null, {
-        params: {
-          retailerId,
-          supplierId: supplierId,
-          initiatedBy: 'RETAILER',
-        },
-      });
-
-      console.log("Connect success");
-
-      setConnectionStatus("PENDING");
-
-    } else if (connectionStatus === "PENDING") {
-
-      await axiosInstance.delete("/api/connections/cancel", {
-        params: {
-          retailerId,
-          supplierId: supplierId,
-        },
-      });
-
-      setConnectionStatus("NONE");
-    } else if (connectionStatus === "RECEIVED_PENDING") {
-
-      await axiosInstance.post("/api/connections/accept", null, {
-        params: {
-          retailerId,
-          supplierId: supplierId,
-        },
-      });
-
-      setConnectionStatus("ACCEPTED");
-    } else if (connectionStatus === "ACCEPTED") {
-      router.push({
-        pathname: "/(retailer)/orderSupplierScreen",
-        params: {
-          supplierId: supplierId,
-          businessId: businessId,
-          supplierName: supplier?.name || ''
-        }
-      });
+  async function handlePress() {
+    if (!supplierId || connectionLock.current || !connectionStatus) return;
+    if (connectionStatus === "ACCEPTED") {
+      router.push({pathname:"/(retailer)/orderSupplierScreen",params:{supplierId,businessId,supplierName:supplier?.name || ""}});
+      return;
     }
-
-  } catch (error) {
-    console.log("Connection error:", error);
+    if (connectionStatus === "PENDING" && !showCancel) { setShowCancel(true); return; }
+    connectionLock.current = true;
+    setConnectionBusy(true);
+    setConnectionError("");
+    try {
+      if (connectionStatus === "PENDING") {
+        await cancelConnectionRequest(supplierId);
+        setShowCancel(false);
+      } else if (connectionStatus === "RECEIVED_PENDING") {
+        const retailerId = await secureStorage.getItem("userId");
+        await axiosInstance.post("/api/connections/accept", null, {params:{retailerId,supplierId}});
+      } else {
+        await sendConnectionRequest(supplierId);
+      }
+      setConnectionStatus(await getConnectionStatus(supplierId));
+    } catch {
+      setConnectionError("Could not update the connection. Check its status before trying again.");
+    } finally {
+      setConnectionBusy(false);
+      connectionLock.current = false;
+    }
   }
-};
 
   const handlePressIn = () => {
     Animated.timing(connectScale, {
@@ -515,13 +468,19 @@ onPress={() => {
               </View>
             </View>
 
-          {/* Button */}
+          {!connectionStatus && !connectionError && <Text>Checking connection…</Text>}
+          {!!connectionError && <View><Text accessibilityRole="alert">{connectionError}</Text>
+            <TouchableOpacity accessibilityRole="button" onPress={()=>retryStatus(key=>key+1)}><Text>Retry connection status</Text></TouchableOpacity>
+          </View>}
+          {!!connectionStatus && !connectionError && <>
               <TouchableOpacity
+                accessibilityRole="button"
+                disabled={connectionBusy}
                 onPress={handlePress}
                 onPressIn={handlePressIn}
                 onPressOut={handlePressOut}
               >
-                {!connectionStatus || connectionStatus === "NONE" || connectionStatus === "REJECTED" || connectionStatus==='CANCELLED' ? (
+                {connectionBusy ? <Text>Updating…</Text> : connectionStatus === "NONE" || connectionStatus === "REJECTED" || connectionStatus==='CANCELLED' ? (
                   <Animated.View
                     style={[
                       styles.connectButton,
@@ -542,7 +501,7 @@ onPress={() => {
                       { borderColor: "#D1D5DB", transform: [{ scale: connectScale }] },
                     ]}
                   >
-                    <Text style={styles.cancelText}>Cancel</Text>
+                    <Text style={styles.cancelText}>{showCancel ? "Confirm cancellation" : "Cancel"}</Text>
                     <Entypo name="cross" size={20} color="#6B7280" />
                   </Animated.View>
                 ) : connectionStatus === "RECEIVED_PENDING" ? (
@@ -567,6 +526,9 @@ onPress={() => {
                   </Animated.View>
                 )}
               </TouchableOpacity>
+              {connectionStatus === "PENDING" && <Text>Connection request sent</Text>}
+              {showCancel && <TouchableOpacity accessibilityRole="button" disabled={connectionBusy} onPress={()=>setShowCancel(false)}><Text>Keep request</Text></TouchableOpacity>}
+              </>}
             </View>
         </View>
       </View>

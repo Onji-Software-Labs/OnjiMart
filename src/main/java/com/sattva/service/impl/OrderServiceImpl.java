@@ -55,6 +55,9 @@ public class OrderServiceImpl implements OrderService {
     private ProductRepository productRepository;
 
     @Autowired
+    private ConnectionService connections;
+
+    @Autowired
     private AggregateOrderService aggregateOrderService;
 
     @Autowired
@@ -97,6 +100,10 @@ public class OrderServiceImpl implements OrderService {
         }
         if (retailerId == null || !retailerId.equals(shop.getRetailer().getId())) {
             throw new ForbiddenException("Only the retailer who owns this cart can submit it.");
+        }
+        if (cart.getSupplier() == null || connections.getStatus(retailerId, cart.getSupplier().getId())
+                .filter(connection -> connection.getStatus() == com.sattva.enums.ConnectionStatus.ACCEPTED).isEmpty()) {
+            throw new ConflictException("Connect with this supplier before placing an order.");
         }
         order.setRetailer(shop.getRetailer()); // Set retailer of the order
 
