@@ -1,0 +1,16 @@
+# OnjiMart release readiness
+
+The core workflow is supplier listing, retailer checkout, stock confirmation, delivery and invoice. Retailers can cancel before confirmation; no stock is consumed on cancellation. Retailers can send a supplier credit request, and suppliers can approve or decline it. Credit approval does not disburse credit or collect a payment.
+
+## Configuration and rollout
+
+- Provide separate staging and production databases. Configure MySQL, Wati and Google integration values through environment-managed secrets, not source code. Rotate the credentials previously committed in Git and invalidate old signed sessions before exposing the updated authentication flow.
+- Set ONJI_AUTH_SIGNING_KEY to a Base64-encoded key generated from at least 64 random bytes. Keep one consistent key per deployment. Set EXPO_PUBLIC_API_URL to an HTTPS API origin in staging and production.
+- Configure WATI_API_URL, WATI_API_TOKEN and WATI_TEMPLATE_NAME with approved credentials and template values. Local challenge tests use a mocked Wati endpoint. The current challenge store is per backend process; keep OTP on one instance or adopt a shared challenge store before multi-instance staging or production.
+- Verify OTP receipt and entry for test users for both retailer and supplier, role onboarding, session expiry, resends, and notification behavior on Android and iOS. Do not use real customer records for this test.
+- Before launch, confirm invoice tax and legal fields, due dates/credit limits and payment reporting, and the policy for orders cancelled after confirmation. Those are not inferred from the demo. The app does not collect payments or perform settlements.
+- Choose the deployment accounts, approved staging environment and release owner; verify database backups, rollback and monitoring before production. Historical invoices are not rewritten by the local changes.
+
+## Automated checks
+
+Run the frontend TypeScript check and Expo web export. Run the backend OtpChallengeTest and OrderFlowTest. To run LocalOrderIntegrationTest, set ONJI_TEST_DB_PASSWORD for the local MySQL preview account on 127.0.0.1:3307; test fixtures are rolled back. Use a separately generated non-production signing key in tests.

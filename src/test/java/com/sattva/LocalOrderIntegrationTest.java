@@ -14,6 +14,10 @@ import com.sattva.exception.ForbiddenException;
 import com.sattva.model.*;
 import com.sattva.service.CartService;
 import com.sattva.service.OrderService;
+import com.sattva.service.InvoiceService;
+import com.sattva.service.CreditService;
+import com.sattva.dto.CreditAccountDTO;
+import com.sattva.exception.ConflictException;
 import com.sattva.service.ProductService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
@@ -38,6 +42,8 @@ class LocalOrderIntegrationTest {
     @Autowired ProductService products;
     @Autowired CartService carts;
     @Autowired OrderService orders;
+    @Autowired InvoiceService invoices;
+    @Autowired CreditService credits;
 
     @Test
     void supplierListsRetailerOrdersAndBothSeeDelivery() {
@@ -81,6 +87,32 @@ class LocalOrderIntegrationTest {
         request.setDeliveryTimeSlot("Morning");
         String orderId = place(request, retailer.getId());
         assertEquals(7, products.getProductById(product.getProductId()).getStockQuantity());
+        var invoice = invoices.generateInvoice(supplier.getId(), orderId, 2.25);
+        assertEquals(39.75, invoice.getTotalPrice(), 0.001);
+        assertEquals("Test Apples", invoice.getInvoiceOrderItems().get(0).getProductName());
+        assertEquals(invoice.getId(), invoices.generateInvoice(supplier.getId(), orderId, null).getId());
+        assertEquals(invoice.getId(), invoices.viewInvoice(invoice.getId(), retailer.getId()).getId());
+        assertEquals(invoice.getId(), invoices.viewInvoice(invoice.getId(), supplier.getId()).getId());
+
+        var secondCart = carts.addProductToCart(shop.getId(), supplier.getId(), product.getProductId(), 2);
+        request.setCartId(secondCart.getId());
+        var ordered = orders.createOrderFromCart(request, retailer.getId());
+        assertEquals(OrderStatus.CANCELLED, orders.cancelOrder(ordered.getId(), retailer.getId()).getStatus());
+        assertEquals(OrderStatus.CANCELLED, orders.cancelOrder(ordered.getId(), retailer.getId()).getStatus());
+        assertEquals(7, products.getProductById(product.getProductId()).getStockQuantity());
+        var creditRequest = CreditAccountDTO.builder().retailerId(retailer.getId()).supplierId(supplier.getId())
+                .status("ONGOING").totalOwed(9999.0).build();
+        var pending = credits.createCreditAccount(creditRequest);
+        assertEquals("NEW", pending.getStatus());
+        assertEquals(0.0, pending.getTotalOwed());
+        assertEquals(pending.getId(), credits.createCreditAccount(creditRequest).getId());
+        assertEquals(pending.getId(), credits.getCreditListForSupplier(supplier.getId(), "NEW").get(0).getId());
+        assertEquals("ONGOING", credits.acceptCreditAccount(supplier.getId(), pending.getId()).getStatus());
+        assertEquals("ONGOING", credits.getForRetailer(retailer.getId(), supplier.getId()).getStatus());
+        assertThrows(com.sattva.exception.ResourceNotFoundException.class, () -> credits.getForSupplier("different-supplier", pending.getId()));
+        assertThrows(ConflictException.class, () -> credits.declineCreditAccount(supplier.getId(), pending.getId()));
+        assertThrows(ConflictException.class, () -> orders.cancelOrder(orderId, retailer.getId()));
+        assertThrows(ForbiddenException.class, () -> invoices.viewInvoice(invoice.getId(), "unrelated"));
         assertThrows(ForbiddenException.class, () -> orders.getOrderById(orderId, "unrelated"));
     }
 

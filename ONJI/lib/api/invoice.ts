@@ -77,3 +77,7 @@ export const getInvoiceById = async (
     return null;
   }
 };
+export async function generateOrderInvoice(supplierId: string, orderId: string) {
+  const response = await api.post<InvoiceDetailsResponse>('/api/invoices/generate', null, {params:{supplierId, orderId}});
+  return response.data;
+}

@@ -80,7 +80,7 @@ public class AggregateOrderServiceImpl implements AggregateOrderService {
     @Transactional
     @Override
     public void removeFromAggregate(Order order) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = order.getOrderDate().toLocalDate();
         Supplier supplier = order.getSupplier();
 
         AggregateOrder aggregateOrder = aggregateOrderRepository
@@ -95,7 +95,7 @@ public class AggregateOrderServiceImpl implements AggregateOrderService {
                     .findFirst()
                     .orElseThrow(() -> new ResourceNotFoundException("Product aggregate not found for product: " + product.getProductId()));
 
-            productAggregate.setTotalQuantity(productAggregate.getTotalQuantity() - item.getRequestedQuantity());
+            productAggregate.setTotalQuantity(Math.max(0, productAggregate.getTotalQuantity() - item.getRequestedQuantity()));
         }
 
         aggregateOrder.setDateModified(LocalDateTime.now());

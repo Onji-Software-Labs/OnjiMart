@@ -67,3 +67,8 @@ export async function markOrderDelivered(orderId: string) {
   const response = await axiosInstance.put('/api/orders/' + encodeURIComponent(orderId) + '/deliver');
   return response.data;
 }
+
+export async function cancelOrder(orderId: string) {
+  const response = await axiosInstance.put('/api/orders/' + encodeURIComponent(orderId) + '/cancel');
+  return response.data;
+}

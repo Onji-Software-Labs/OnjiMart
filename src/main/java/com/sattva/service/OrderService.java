@@ -39,5 +39,6 @@ public interface OrderService {
     //Fullfill the complete order after supplier confirmation.
     OrderDTO fulfillOrder(String orderId, String supplierId);
     OrderDTO markDelivered(String orderId, String supplierId);
+    OrderDTO cancelOrder(String orderId, String actorId);
 
 }

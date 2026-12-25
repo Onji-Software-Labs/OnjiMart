@@ -64,37 +64,7 @@ public class AuthController {
 
     @PostMapping("/send-otp")
     public OTPLessResponse sendOtp(@RequestBody CreateUserDTO userDto) {
-        Optional<User> existing = userRepository.findByPhoneNumber(userDto.getPhoneNumber());
-        boolean existUser = existing.isPresent();
-        String userId = null;
-        String userName = null;
-        String fullName = null;
-        boolean userOnboardingStatus = false;
-        UserType userType =null;
-
-        if (existUser) {
-            User existingUser = existing.get();
-
-            if (userDto.getUserType() != null &&
-                existingUser.getUserType() != null &&
-                UserType.valueOf(userDto.getUserType().toUpperCase()) != existingUser.getUserType()) {
-
-                throw new ConflictException(
-                    "An account already exists with this phone number."
-                );
-            }
-            userId = existingUser.getId();
-            fullName = existingUser.getFullName();
-            userOnboardingStatus = existingUser.isUserOnboardingStatus();
-            userType=existingUser.getUserType();
-        } else {
-            // Create new user if not exists
-            CreateUserDTO createUserDto = this.userService.createUser(userDto);
-            userId = createUserDto.getId();
-        }
-
-        // Call smsService to send OTP
-        return smsService.sendOtp(userDto, existUser, userId, userName, fullName, userOnboardingStatus,userType);
+        return smsService.sendOtp(userDto.getPhoneNumber());
     }
 
     @PostMapping("/login")
@@ -102,21 +72,29 @@ public class AuthController {
                                                   @CookieValue(value = "deviceId", required = false) String cookieDeviceId
     ) {
         String refreshToken ="";
-        boolean isValid = smsService.validatePhoneNumberAndOtpLess(
-                loginRequestDTO.getOrderId(),
-                loginRequestDTO.getOtpNumber(),
-                loginRequestDTO.getPhoneNumber(),
-                loginRequestDTO.getDeviceId()
-        );
+        String phoneNumber = loginRequestDTO.getPhoneNumber();
+        String deviceId = loginRequestDTO.getDeviceId() != null ? loginRequestDTO.getDeviceId() : cookieDeviceId;
+        if (deviceId == null || deviceId.isBlank() || deviceId.length() > 128) {
+            throw new com.sattva.exception.InvalidInputException("This device could not be identified.");
+        }
+        boolean isValid = smsService.verifyOtp(loginRequestDTO.getOrderId(), loginRequestDTO.getOtpNumber(), phoneNumber);
 
         if (isValid) {
             // Fetch user by phone number
-            Optional<User> userOptional = userRepository.findByPhoneNumber(loginRequestDTO.getPhoneNumber());
+            Optional<User> userOptional = userRepository.findByPhoneNumber(phoneNumber);
+            if (userOptional.isEmpty()) {
+                var registration = new CreateUserDTO();
+                registration.setPhoneNumber(phoneNumber);
+                userService.createUser(registration);
+                userOptional = userRepository.findByPhoneNumber(phoneNumber);
+            }
 
             if (userOptional.isPresent()) {
                 User user = userOptional.get();
                 String userId = user.getId(); // Get userId from the User entity
-                String deviceId = loginRequestDTO.getDeviceId(); // get device id from the request login
+                if (!user.isEnabled()) {
+                    throw new com.sattva.exception.ForbiddenException("This account is not active.");
+                }
 
 //                // 1. Use deviceId from request body first (mobile)
 //                String deviceId = loginRequestDTO.getDeviceId() != null
@@ -135,15 +113,14 @@ public class AuthController {
                 Optional<List<RefreshToken>> existingDeviceByUser = refreshTokenRepository.findByUserId(userId);
                 int totalDevice = existingDeviceByUser.map(List::size).orElse(0);
 
-                System.out.println("Number of devices used by this user  =======>  " + totalDevice);
 
                 // login with same saved device
                 if  (existingDeviceToken.isPresent()) {
                     RefreshToken oldDeviceToken = existingDeviceToken.get();
-                    System.out.println("old Token for the existing device : "+oldDeviceToken.getToken());
+
                     RefreshToken regeneratedToken = refreshTokenService.rotateRefreshToken(oldDeviceToken);
                     refreshToken = regeneratedToken.getToken();
-                    System.out.println("New Token Generated for same device  : "+refreshToken);
+
 
                 }
                 // login with New device and the user logged in with less than three devices
@@ -157,13 +134,12 @@ public class AuthController {
 //                    List<RefreshToken> deviceTokens = new ArrayList<>(); // déclaration globale dans la méthode
 
                     List<RefreshToken> devicesToken = existingDeviceByUser.get();
-                    System.out.println("the three refresh tokens for the three existing devices ===============>  " + devicesToken);
+
 
                     RefreshToken oldestToken = devicesToken.stream()
                             .min(Comparator.comparing(RefreshToken::getLoginDate))
                             .get();
 
-                    System.out.println("Oldest Token for the existing device "+deviceId +"  : "+ oldestToken.getToken() );
 
                     refreshTokenRepository.delete(oldestToken);
                     refreshToken = refreshTokenService.createRefreshToken(user,deviceId).getToken(); // add deviceId as a parameter
@@ -174,14 +150,14 @@ public class AuthController {
                 //String refreshToken = refreshTokenService.createRefreshToken(user,deviceId).getToken(); // add deviceId as a parameter
 
                 // Return both tokens in LoginResponseDTO
-                return ResponseEntity.ok(new LoginResponseDTO(jwtToken, refreshToken, user.getPhoneNumber()));
+                return ResponseEntity.ok(new LoginResponseDTO(jwtToken, refreshToken, user.getPhoneNumber(), user.getId(), user.getUserType(), user.isUserOnboardingStatus()));
             } else {
                 // If user is not found, return a response with null tokens or error message
-                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new LoginResponseDTO(null, null,null));
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new LoginResponseDTO(null, null, null, null, null, false));
             }
         } else {
             // Return a response with null tokens for invalid OTP or phone number
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new LoginResponseDTO(null, null,null));
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new LoginResponseDTO(null, null, null, null, null, false));
         }
     }
 

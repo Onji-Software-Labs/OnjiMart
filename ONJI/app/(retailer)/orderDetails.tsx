@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ScrollView,
   View,
@@ -10,7 +10,8 @@ import {
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { getOrderDetails } from '@/lib/api/order';
+import { getOrderDetails, cancelOrder } from '@/lib/api/order';
+import { getRetailerCredit, submitCredit, type CreditRequest } from '@/lib/api/credit';
 
 // ---------- Types matching the API response ----------
 
@@ -78,8 +79,10 @@ function statusTitle(status: string) {
     case 'NEW':
     case 'PENDING':
       return 'Your order is pending';
+    case 'PROCESSING':
     case 'CONFIRMED':
       return 'Your order is confirmed';
+    case 'COMPLETED':
     case 'DELIVERED':
       return 'Your order has been delivered';
     case 'CANCELLED':
@@ -96,6 +99,45 @@ export default function OrderDetailsScreen() {
   const [order, setOrder] = useState<OrderAPI | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const cancelling = useRef(false);
+  const [credit, setCredit] = useState<CreditRequest | null>(null);
+  const [creditLoaded, setCreditLoaded] = useState(false);
+  useEffect(() => {
+    if (!order || order.status !== "COMPLETED") return;
+    let active = true;
+    getRetailerCredit(order.retailerId, order.supplierId).then(result => {
+      if (active) { setCredit(result); setCreditLoaded(true); }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [order]);
+  async function requestCredit() {
+    if (!order || cancelling.current) return;
+    cancelling.current = true;
+    setSaving(true);
+    setActionError("");
+    try { setCredit(await submitCredit(order.supplierId)); }
+    catch (error: any) { setActionError(error?.response?.data?.error || "Could not request credit."); }
+    finally { cancelling.current = false; setSaving(false); }
+  }
+
+  async function cancel() {
+    if (cancelling.current || !order || order.status !== "NEW") return;
+    cancelling.current = true;
+    setSaving(true);
+    setActionError("");
+    try {
+      setOrder(await cancelOrder(order.id));
+      setConfirmCancel(false);
+    } catch (error: any) {
+      setActionError(error?.response?.data?.error || "Could not cancel this order. Try again.");
+    } finally {
+      cancelling.current = false;
+      setSaving(false);
+    }
+  }
 
   const loadOrder = useCallback(async () => {
     if (!orderId) return;
@@ -262,10 +304,28 @@ export default function OrderDetailsScreen() {
           </Text>
         </View>
 
-        {/* Pay now (disabled until approved) */}
-        <TouchableOpacity style={styles.payButton} disabled={!order.completed}>
-          <Text style={styles.payButtonText}>Pay now</Text>
-        </TouchableOpacity>
+        {!!actionError && <Text accessibilityRole="alert">{actionError}</Text>}
+        {order.status === "COMPLETED" && creditLoaded && (
+          <View style={{padding:16}}>
+            {credit ? <Text>Supplier credit: {credit.status === "NEW" ? "awaiting decision" : credit.status === "ONGOING" ? "approved" : "declined"}</Text> :
+              <TouchableOpacity accessibilityRole="button" onPress={requestCredit} disabled={saving}>
+                <Text>{saving ? "Sending…" : "Request supplier credit"}</Text>
+              </TouchableOpacity>}
+          </View>
+        )}
+        {order.status === "NEW" && (
+          <View style={{ padding: 16, gap: 10 }}>
+            {confirmCancel ? (
+              <>
+                <Text>Cancel this order? This cannot be undone.</Text>
+                <TouchableOpacity accessibilityRole="button" onPress={cancel} disabled={saving}><Text>{saving ? "Cancelling…" : "Confirm cancellation"}</Text></TouchableOpacity>
+                <TouchableOpacity accessibilityRole="button" onPress={() => setConfirmCancel(false)} disabled={saving}><Text>Keep order</Text></TouchableOpacity>
+              </>
+            ) : (
+              <TouchableOpacity accessibilityRole="button" onPress={() => setConfirmCancel(true)}><Text>Cancel order</Text></TouchableOpacity>
+            )}
+          </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );

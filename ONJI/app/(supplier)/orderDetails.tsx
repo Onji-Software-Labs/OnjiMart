@@ -18,6 +18,7 @@ import { useLocalSearchParams } from "expo-router";
 import { useEffect } from "react";
 import axiosInstance from "@/lib/api/axiosConfig";
 import { editOrder, markOrderDelivered } from "@/lib/api/order";
+import { generateOrderInvoice } from "@/lib/api/invoice";
 
 
 const AVATAR = require("../../assets/images/3davatar.png");
@@ -37,6 +38,21 @@ export default function OrderDetails() {
     const sendingDelivery = React.useRef(false);
     const [deliveryError, setDeliveryError] = useState("");
     const disableActions = order?.status !== "NEW" || (hasEditedOrder && !showEditedOrder);
+    async function openInvoice() {
+        if (sendingDelivery.current || order?.status !== "COMPLETED") return;
+        sendingDelivery.current = true;
+        setDelivering(true);
+        setDeliveryError("");
+        try {
+            const invoice = await generateOrderInvoice(order.supplierId, order.id);
+            router.push({ pathname: "/(supplier)/(tabs)/invoiceDetails", params: { invoiceId: String(invoice.id) } });
+        } catch (error: any) {
+            setDeliveryError(error?.response?.data?.error || "Could not open the invoice. Try again.");
+        } finally {
+            sendingDelivery.current = false;
+            setDelivering(false);
+        }
+    }
     async function deliver() {
         if (sendingDelivery.current || order?.status !== "PROCESSING") return;
         sendingDelivery.current = true;
@@ -1305,7 +1321,12 @@ console.log("Calculated Total:", totalOrderItems);
                     <Text style={{color:"white",fontWeight:"600"}}>{delivering ? "Saving…" : "Mark delivered"}</Text>
                 </TouchableOpacity>
             )}
-            {order?.status === "COMPLETED" && <Text accessibilityRole="text">Delivered</Text>}
+            {order?.status === "COMPLETED" && (
+                <TouchableOpacity accessibilityRole="button" onPress={openInvoice} disabled={delivering}
+                    style={{backgroundColor:"#2E7D32",borderRadius:12,padding:16,alignItems:"center"}}>
+                    <Text style={{color:"white",fontWeight:"600"}}>{delivering ? "Opening…" : "Open invoice"}</Text>
+                </TouchableOpacity>
+            )}
             {order?.status === "NEW" && (
             
 

@@ -575,6 +575,24 @@ public class OrderServiceImpl implements OrderService {
         return convertToDTO(orderRepository.save(order));
     }
 
+    @Override
+    @Transactional
+    public OrderDTO cancelOrder(String orderId, String actorId) {
+        Order order = orderRepository.findForUpdate(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
+        if (actorId == null || !(actorId.equals(order.getRetailer().getId()) || actorId.equals(order.getSupplier().getId()))) {
+            throw new ForbiddenException("This order belongs to another account.");
+        }
+        if (order.getStatus() == OrderStatus.CANCELLED) return convertToDTO(order);
+        if (order.getStatus() != OrderStatus.NEW || order.getItems().stream().anyMatch(OrderItem::isFulfilled)) {
+            throw new ConflictException("Only orders awaiting confirmation can be cancelled.");
+        }
+        aggregateOrderService.removeFromAggregate(order);
+        order.setStatus(OrderStatus.CANCELLED);
+        order.setIsCompleted(false);
+        return convertToDTO(orderRepository.save(order));
+    }
+
     private Order supplierOrderForUpdate(String orderId, String supplierId) {
         Order order = orderRepository.findForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found."));

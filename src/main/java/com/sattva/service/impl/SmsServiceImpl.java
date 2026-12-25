@@ -1,191 +1,139 @@
 package com.sattva.service.impl;
 
-
-import java.util.ArrayList;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.Random;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
-import com.sattva.dto.*;
-import com.sattva.enums.UserType;
-import org.springframework.stereotype.Service;
-
-import com.amazonaws.waiters.WaiterParameters;
-import com.otpless.authsdk.OTPAuth;
-import com.otpless.authsdk.OTPResponse;
-import com.sattva.enums.OtpStatus;
 import com.sattva.exception.InvalidInputException;
-import com.sattva.service.SmsService;
+import com.sattva.dto.OTPLessResponse;
+import com.sattva.dto.WatiParameter;
+import com.sattva.dto.WatiRequestDTO;
+import com.sattva.enums.OtpStatus;
 import com.sattva.security.JwtHelper;
-// import com.sattva.dto.WatiParameter;
-// import com.sattva.dto.WatiRequestDTO;
+import com.sattva.service.SmsService;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.*;
+import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
-import java.util.List;
-
+import org.springframework.web.util.UriComponentsBuilder;
 
 @Service
 public class SmsServiceImpl implements SmsService {
+    private static final Duration TTL = Duration.ofMinutes(5);
+    private static final Duration RESEND = Duration.ofSeconds(30);
+    private static final int MAX_ATTEMPTS = 5;
+    private static final int MAX_ACTIVE = 10_000;
 
-    @Value("${wati.api.url}")
-    private String watiApiUrl;
+    private record Challenge(String id, int code, Instant issuedAt, int attemptsLeft, boolean delivered) {}
 
-    @Value("${wati.api.token}")
-    private String watiApiToken;
+    private final Map<String, Challenge> challenges = new HashMap<>();
+    private final SecureRandom random = new SecureRandom();
+    private final Clock clock;
+    private final RestTemplate http;
+    private final JwtHelper jwt;
+    private final String url;
+    private final String token;
+    private final String template;
 
-    @Value("${wati.template.name}")
-    private String watiTemplateName;
-    
-	@Autowired
-	JwtHelper jwtHelper;
+    @Autowired
+    public SmsServiceImpl(RestTemplateBuilder builder, JwtHelper jwt,
+                          @Value("${wati.api.url:}") String url,
+                          @Value("${wati.api.token:}") String token,
+                          @Value("${wati.template.name:}") String template) {
+        this(builder.setConnectTimeout(Duration.ofSeconds(4)).setReadTimeout(Duration.ofSeconds(6)).build(),
+             jwt, url, token, template, Clock.systemUTC());
+    }
 
-    private final Map<String, Integer> otpMap = new ConcurrentHashMap<>();
+    SmsServiceImpl(RestTemplate http, JwtHelper jwt, String url, String token, String template, Clock clock) {
+        this.http = http;
+        this.jwt = jwt;
+        this.url = url;
+        this.token = token;
+        this.template = template;
+        this.clock = clock;
+    }
 
-
-   private final String apiKey = "RLHVQ211M8B3USHZ5JB3";
-    // Map<String, Integer> otpMap = new HashMap<>();
-
-    // @Override
-    // public boolean authenticateOtp(String phoneNumber, int otp) {
-
-    //     boolean isOtpValid = otpMap.entrySet().stream()
-    //             .filter(entry -> entry.getKey().equals(phoneNumber) && entry.getValue().equals(otp))
-    //             .findFirst()
-    //             .map(entry -> {
-    //                 otpMap.remove(entry.getKey(), entry.getValue());
-    //                 return true;
-    //             })
-    //             .orElse(false);
-
-    //     return isOtpValid;
-    // }
-
-
-	
-	private final String clientId = "THRB3063H5L7XY7MAXR8S6YROKY7IQ4N";
-    private final String clientSecret = "xf5ft4qzajj5ddie9zchzyk1vznqm6g2";
-    
     @Override
-    public OTPLessResponse sendOtp(CreateUserDTO userDto, boolean userExists, String userId, String userName, String fullName, boolean userOnboardingStatus, UserType userType) {
-        String phoneNumber = userDto.getPhoneNumber();
-        String otp = generateOtp(); // implement this method to generate a 6-digit OTP
-        otpMap.put(phoneNumber, Integer.valueOf(otp));
-        String phoneNumberD = phoneNumber.replaceAll("\\D", "");
+    public OTPLessResponse sendOtp(String phoneNumber) {
+        if (phoneNumber == null || !phoneNumber.matches("\\+91[6-9][0-9]{9}")) {
+            throw new InvalidInputException("Enter a valid Indian mobile number.");
+        }
+        if (url.isBlank() || token.isBlank() || template.isBlank()) return unavailable();
 
-        RestTemplate restTemplate = new RestTemplate();
-
-        HttpHeaders headers = new HttpHeaders();
-        headers.set("Content-Type", "application/json");
-        headers.set("Authorization", "Bearer " + watiApiToken);
-
-        // Build the Wati API URL with the whatsappNumber query parameter
-        String url = watiApiUrl + "?whatsappNumber=" + phoneNumberD;
-        System.out.println("URL: " + url);
-
-        WatiParameter otpParam = new WatiParameter("name", otp);
-        List<WatiParameter> params = List.of(otpParam);
-
-        WatiRequestDTO request = new WatiRequestDTO("visit_website","welcome", params);
-        System.out.println("request: " + request);
-
-        HttpEntity<WatiRequestDTO> entity = new HttpEntity<>(request, headers);
-        System.out.println("entity: " + entity);
-
-        try {
-            ResponseEntity<String> response = restTemplate.postForEntity(url, entity, String.class);
-            System.out.println("response: " + response);
-            if (response.getStatusCode().is2xxSuccessful()) {
-                return new OTPLessResponse(OtpStatus.DELIVERED, "OTP sent via WhatsApp", userExists, otp, userId, userName, fullName, userOnboardingStatus,userType);
-            } else {
-                return new OTPLessResponse(OtpStatus.FAILED, "Failed to send OTP via WhatsApp", userExists, otp, userId, userName, fullName, userOnboardingStatus,userType);
+        Challenge request;
+        synchronized (challenges) {
+            Instant now = clock.instant();
+            challenges.values().removeIf(item -> !now.isBefore(item.issuedAt().plus(TTL)));
+            Challenge prior = challenges.get(phoneNumber);
+            if (prior != null && now.isBefore(prior.issuedAt().plus(RESEND))) {
+                return new OTPLessResponse(OtpStatus.FAILED, "Wait 30 seconds before requesting another code.", null);
             }
-        } catch (Exception e) {
-            return new OTPLessResponse(OtpStatus.FAILED, "Error: " + e.getMessage(), userExists, otp, userId, userName, fullName, userOnboardingStatus,userType);
+            if (prior == null && challenges.size() >= MAX_ACTIVE) return unavailable();
+            request = new Challenge(UUID.randomUUID().toString(), 100000 + random.nextInt(900000), now, MAX_ATTEMPTS, false);
+            challenges.put(phoneNumber, request);
         }
-    }
 
-    // Genrating OTP Message in whatsapp using wati
-    //  @Override
-    // public OTPLessResponse sendOtp(CreateUserDTO userDto, boolean userExists, String userId, String userName, String fullName, boolean userOnboardingStatus) {
-    //     String phoneNumber = userDto.getPhoneNumber();
-    //     String otp = generateOtp(); // implement this method to generate a 6-digit OTP
-    //     otpMap.put(phoneNumber, Integer.valueOf(otp));
-
-    //     RestTemplate restTemplate = new RestTemplate();
-
-    //     HttpHeaders headers = new HttpHeaders();
-    //     headers.set("Content-Type", "application/json-patch+json");
-    //     headers.set("Authorization", "Bearer " + watiApiToken);
-
-    //     // Build the Wati API URL with the whatsappNumber query parameter
-    //     String url = watiApiUrl + "?whatsappNumber=" + phoneNumber;
-    //     System.out.println("URL" +url);
-        
-    //     WatiParameter otpParam = new WatiParameter("name", otp);
-    //     List<WatiParameter> params = List.of(otpParam);
-
-    //     WatiRequestDTO request = new WatiRequestDTO("visit_website","welcome", params);
-    //     System.out.println("request:"+ request);
-
-    //     HttpEntity<WatiRequestDTO> entity = new HttpEntity<>(request, headers);
-    //     System.out.println("entity:" + entity);
-
-    //     try {
-    //         ResponseEntity<String> response = restTemplate.postForEntity(url, entity, String.class);
-    //         if (response.getStatusCode().is2xxSuccessful()) {
-    //             return new OTPLessResponse(OtpStatus.DELIVERED, "OTP sent via WhatsApp", userExists, otp, userId, userName, fullName, userOnboardingStatus);
-    //         } else {
-    //             return new OTPLessResponse(OtpStatus.FAILED, "Failed to send OTP via WhatsApp", userExists, otp, userId, userName, fullName, userOnboardingStatus);
-    //         }
-    //     } catch (Exception e) {
-    //         return new OTPLessResponse(OtpStatus.FAILED, "Error: " + e.getMessage(), userExists, otp, userId, userName, fullName, userOnboardingStatus);
-    //     }
-    // }
-
-
-    private String generateOtp() {
-        int otp = 100000 + new Random().nextInt(900000);
-        return String.valueOf(otp);
-    }
-
-
-    public boolean validateOtp(String phoneNumber, int enteredOtp) {
-        Integer storedOtp = otpMap.get(phoneNumber);
-         if (storedOtp == null) {
-            throw new InvalidInputException("Invalid OTP or phone number");
+        boolean sent;
+        try {
+            var headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.setBearerAuth(token);
+            var uri = UriComponentsBuilder.fromUriString(url)
+                    .queryParam("whatsappNumber", phoneNumber.substring(1)).build().toUri();
+            var payload = new WatiRequestDTO(template, "onjimart_sign_in",
+                    List.of(new WatiParameter("name", String.valueOf(request.code()))));
+            var response = http.postForEntity(uri, new HttpEntity<>(payload, headers), com.fasterxml.jackson.databind.JsonNode.class);
+            var body = response.getBody();
+            sent = response.getStatusCode().is2xxSuccessful()
+                    && (body == null || !body.has("result") || body.path("result").asBoolean(false));
+        } catch (RestClientException | IllegalArgumentException e) {
+            sent = false;
         }
-        if (storedOtp != null && storedOtp == enteredOtp) {
-            otpMap.remove(phoneNumber); // clear after successful validation
-            return true;
+        synchronized (challenges) {
+            if (challenges.get(phoneNumber) != request) return unavailable();
+            if (!sent) {
+                challenges.put(phoneNumber, new Challenge(request.id(), 0, request.issuedAt(), 0, false));
+                return unavailable();
+            }
+            challenges.put(phoneNumber, new Challenge(request.id(), request.code(), request.issuedAt(), MAX_ATTEMPTS, true));
         }
-        return false;
+        return new OTPLessResponse(OtpStatus.DELIVERED, "Check WhatsApp for your sign-in code.", request.id());
     }
-
 
     @Override
-    public boolean validatePhoneNumberAndOtpLess(String orderId, int otp, String phoneNumber,String deviceId) {
-        // You can ignore orderId or log it for auditing
-        return validateOtp(phoneNumber, otp );
+    public boolean verifyOtp(String orderId, int code, String phoneNumber) {
+        if (orderId == null || phoneNumber == null) return false;
+        synchronized (challenges) {
+            Challenge request = challenges.get(phoneNumber);
+            if (request == null || !request.delivered() || !request.id().equals(orderId)) return false;
+            if (!clock.instant().isBefore(request.issuedAt().plus(TTL)) || request.attemptsLeft() <= 0) return false;
+            if (request.code() == code) {
+                challenges.put(phoneNumber, new Challenge(request.id(), 0, request.issuedAt(), 0, false));
+                return true;
+            }
+            challenges.put(phoneNumber, new Challenge(request.id(), request.code(), request.issuedAt(),
+                    request.attemptsLeft() - 1, true));
+            return false;
+        }
     }
 
+    private static OTPLessResponse unavailable() {
+        return new OTPLessResponse(OtpStatus.FAILED, "Could not send a code. Please try again shortly.", null);
+    }
 
     @Override
     public String generateToken(String phoneNumber, String userId, String type) {
-        // Generate the token
-        return jwtHelper.generateToken(phoneNumber, userId, "phoneNumber");
+        return jwt.generateToken(phoneNumber, userId, type);
     }
-
-
-
-
-    private String generateOrderId() {
-        // Example: Concatenate a timestamp with a random number
-        return "DT" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 5);
-    }
-
 }

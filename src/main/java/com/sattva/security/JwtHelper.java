@@ -6,6 +6,10 @@ import java.util.Map;
 import java.util.function.Function;
 
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Value;
+import java.security.Key;
+import io.jsonwebtoken.io.Decoders;
+import io.jsonwebtoken.security.Keys;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
@@ -16,7 +20,16 @@ public class JwtHelper {
 
     private static final long JWT_TOKEN_VALIDITY = 30 * 24 * 60 * 60; // 30 days
 
-    private final String secret = "afafasfafafasfasfasfafacasdasfasxASFACASDFACASDFASFASFDAFASFASDAADSCSDFADCVSGCFVADXCcadwavfsfarvf";
+    private final Key secret;
+
+    public JwtHelper(@Value("${onji.auth.signing-key:}") String encodedKey) {
+        if (encodedKey == null || encodedKey.isBlank()) {
+            throw new IllegalStateException("Configure ONJI_AUTH_SIGNING_KEY before startup.");
+        }
+        byte[] key = Decoders.BASE64.decode(encodedKey);
+        if (key.length < 64) throw new IllegalStateException("ONJI_AUTH_SIGNING_KEY needs at least 64 random bytes.");
+        this.secret = Keys.hmacShaKeyFor(key);
+    }
 
     // Retrieve username (phone number) from jwt token
     public String getUsernameFromToken(String token) {
@@ -40,7 +53,7 @@ public class JwtHelper {
 
     // For retrieving any information from token, we need the secret key
     private Claims getAllClaimsFromToken(String token) {
-        return Jwts.parser().setSigningKey(secret).parseClaimsJws(token).getBody();
+        return Jwts.parserBuilder().setSigningKey(secret).build().parseClaimsJws(token).getBody();
     }
 
     // Check if the token has expired
@@ -67,7 +80,7 @@ public class JwtHelper {
                 .setSubject(subject)
                 .setIssuedAt(new Date(System.currentTimeMillis()))
                 .setExpiration(expirationDate)
-                .signWith(SignatureAlgorithm.HS512, secret)
+                .signWith(secret, SignatureAlgorithm.HS512)
                 .compact();
     }
 

@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import axiosInstance from '@/lib/api/axiosConfig';
+import { secureStorage } from '@/lib/secureStorage';
 
 LogBox.ignoreLogs([
   'Invalid prop `style` supplied to `React.Fragment`',
@@ -47,10 +48,12 @@ export default function CreateAccount() {
     const fullPhoneNumber = '+91' + phoneNumber;
 
     try {
-      // Use your axiosInstance to ensure custom headers are sent
-      await axiosInstance.post('/api/auth/send-otp', {
-        phoneNumber: fullPhoneNumber,
-      });
+      const { data } = await axiosInstance.post('/api/auth/send-otp', { phoneNumber: fullPhoneNumber });
+      if (data.status !== 'DELIVERED' || !data.orderId) {
+        Alert.alert("Code not sent", data.message ?? "Please try again.");
+        return;
+      }
+      await secureStorage.setItem('otpSessionId', data.orderId);
 
       router.push({
         pathname: '/otpverify',

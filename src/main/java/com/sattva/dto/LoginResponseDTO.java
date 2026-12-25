@@ -1,16 +1,6 @@
 package com.sattva.dto;
 
-import lombok.AllArgsConstructor;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
+import com.sattva.enums.UserType;
 
-@AllArgsConstructor
-@NoArgsConstructor
-@Getter
-@Setter
-public class LoginResponseDTO {
-	private String jwtToken;
-	private String refreshToken;
-	private String phoneNumber;
-}
+public record LoginResponseDTO(String jwtToken, String refreshToken, String phoneNumber,
+                               String userId, UserType userType, boolean userOnboardingStatus) {}

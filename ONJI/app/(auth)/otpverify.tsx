@@ -18,25 +18,24 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import axios from 'axios';
 
 const { width, height } = Dimensions.get('window');
 
 export default function OTPVerification() {
   const { phoneNumber } = useLocalSearchParams<{ phoneNumber: string }>();
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
-  const [devOtp, setDevOtp] = useState<string | null>(null);
   const [isError, setIsError] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [resendDisabled, setResendDisabled] = useState(true);
   const [countdown, setCountdown] = useState(30);
   const [showSuccessMessage, setShowSuccessMessage] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
-  const [otpSessionId, setOtpSessionId] = useState<string | null>(null);
+  const sending = useRef(false);
+  const verifying = useRef(false);
   const inputRefs = useRef<TextInput[]>([]);
   const [deviceId, setDeviceId] = useState<string | null>(null);
 
-  const normalizedPhoneNumber = phoneNumber.startsWith('+91') ? phoneNumber : `+91${phoneNumber}`;
+  const normalizedPhoneNumber = phoneNumber?.startsWith('+91') ? phoneNumber : `+91${phoneNumber}`;
 
   // Countdown timer
   useEffect(() => {
@@ -76,9 +75,7 @@ export default function OTPVerification() {
     }
   }, [showSuccessMessage]);
 
-  useEffect(() => {
-    handleResendCode(true);
-  }, []);
+
 
   const handleOtpChange = (value: string, index: number) => {
     if (value.length > 1) return;
@@ -105,252 +102,89 @@ export default function OTPVerification() {
 
   const isOtpComplete = otp.every((digit) => digit !== '');
 
-  // Resend OTP
-  const handleResendCode = async (isFirstTime = false) => {
-    if (resendDisabled && !isFirstTime) return;
-    await secureStorage.removeItem('otpSessionId'); // clear old OTP session
-
-    setCountdown(30);
+  async function handleResendCode() {
+    if (resendDisabled || sending.current || verifying.current) return;
+    sending.current = true;
     setResendDisabled(true);
-    setShowSuccessMessage(true);
-    setOtp(['', '', '', '', '', '']);
+    setCountdown(30);
+    setShowSuccessMessage(false);
     setIsError(false);
     setErrorMessage('');
-
-    const payload = {
-      phoneNumber: normalizedPhoneNumber,
-    };
-
-    console.log('Sending OTP payload:', payload);
-
- try {
-      console.log("🌐 Calling send-otp API...");
-
-      const response = await axiosInstance.post('/api/auth/send-otp', payload);
-
-      console.log("📩 Response received:", response.data);
-
-      const onboardingStatus = response.data?.userOnboardingStatus;
-      const userType = response.data?.userType;
-      const userId = response.data?.userId;
-
-      console.log("💾 onboardingStatus:", onboardingStatus);
-      console.log("💾 userType:", userType);
-      console.log("💾 userId:", userId);
-
-      if (onboardingStatus !== undefined) {
-        await localStorage.setItem("userOnboardingStatus", String(onboardingStatus));
-      }
-
-      if (userType !== undefined) {
-        await localStorage.setItem("userType", String(userType));
-      }
-
-      if (userId) {
-        await secureStorage.setItem('userId', userId);
-      }
-
-      const orderOtp = response.data?.orderId;
-      console.log("🧠 orderId (OTP session):", orderOtp);
-
-      // if (__DEV__ && orderOtp) {
-      if (orderOtp) {
-        setDevOtp(String(orderOtp));
-      }
-
-      const sessionId = response.data?.orderId;
-
-      if (sessionId) {
-        setOtpSessionId(String(sessionId));
-        await secureStorage.setItem('otpSessionId', String(sessionId));
-        console.log("✅ sessionId saved:", sessionId);
-      } else {
-        console.log("⚠️ No sessionId found");
-      }
-
-      setShowSuccessMessage(true);
-    } catch (error: any) {
-      console.log("❌ RESEND OTP FAILED");
-      console.log("❌ Error:", error.response?.data || error.message);
-
-      setIsError(true);
-      setErrorMessage('Failed to resend OTP. Please try again.');
-    }
-  };
-
-  // Verify OTP
-  const handleContinue = async () => {
-    if (!isOtpComplete || isVerifying) {
-      setIsError(true);
-      setErrorMessage('Please enter the complete 6-digit code.');
-      inputRefs.current[0]?.focus();
-      return;
-    }
-
-    let verificationSessionId = otpSessionId;
-    if (!verificationSessionId) {
-      verificationSessionId = await secureStorage.getItem('otpSessionId');
-      if (verificationSessionId) {
-        setOtpSessionId(verificationSessionId);
-        console.log('Using stored session ID for verification:', verificationSessionId);
-      }
-    }
-
-    if (!verificationSessionId) {
-      setIsError(true);
-      setErrorMessage('OTP session not found. Please resend OTP.');
-      return;
-    }
-
-    setIsVerifying(true);
-    const enteredOtp = otp.join('');
-
-    const payload = {
-      phoneNumber: normalizedPhoneNumber,
-      otpNumber: enteredOtp,
-      id: verificationSessionId,
-      deviceId: deviceId,
-    };
-
-    console.log('Verifying OTP with payload:', payload);
-    console.log('Using OTP Session ID:', verificationSessionId);
-
     try {
-      const response = await axiosInstance.post('/api/auth/login', payload);
-      console.log('OTP verification response:', response.data);
-
-      if (response.data.status === 'FAILED' || !response.data.jwtToken) {
+      const { data } = await axiosInstance.post('/api/auth/send-otp', {phoneNumber: normalizedPhoneNumber});
+      if (data.status !== 'DELIVERED' || !data.orderId) {
         setIsError(true);
-        setErrorMessage(response.data.message || 'OTP verification failed.');
-        setOtp(['', '', '', '', '', '']);
-        inputRefs.current[0]?.focus();
-      } else {
-        setIsError(false);
-        setErrorMessage('');
-
-        // Save JWT token so axios interceptor can attach it to future requests
-        await secureStorage.setItem('token', response.data.jwtToken);
-
-        // Clear stored session ID on success
-        await secureStorage.removeItem('otpSessionId');
-
-        const token = response.data.jwtToken;
-
-        await secureStorage.setItem('token', token);
-
-        // DO NOT overwrite userId here
-        const existingUserId = await secureStorage.getItem('userId');
-
-        console.log('User ID kept from OTP step:', existingUserId);
-        // ── ADDED: Save jwtToken, refreshToken, phoneNumber and businessId ──
-        if (response.data.jwtToken) {
-          await secureStorage.setItem('jwtToken', response.data.jwtToken);
-          console.log('✅ JWT Token saved');
-        }
-
-        if (response.data.refreshToken) {
-          await secureStorage.setItem('refreshToken', response.data.refreshToken);
-          console.log('✅ Refresh Token saved');
-        }
-
-        // ── ADDED: Save phoneNumber for profile matching ──
-        if (response.data.phoneNumber) {
-          await secureStorage.setItem('phoneNumber', response.data.phoneNumber);
-          console.log('✅ phoneNumber saved:', response.data.phoneNumber);
-        } else {
-          await secureStorage.setItem('phoneNumber', normalizedPhoneNumber);
-          console.log('✅ phoneNumber saved from input:', normalizedPhoneNumber);
-        }
-        // ── END ADDED ──
-
-        const storedUserId = await secureStorage.getItem('userId');
-        if (storedUserId) {
-          await secureStorage.setItem('businessId', storedUserId);
-          console.log('✅ businessId saved from stored userId:', storedUserId);
-        } else {
-          console.warn('⚠️ No userId found in storage. Full login response:', JSON.stringify(response.data, null, 2));
-        }
-        // ── END ADDED ──
-
-        setDevOtp(null);
-        let onboardingStatus = response.data?.userOnboardingStatus;
-
-        console.log("User onboarding status from login:", onboardingStatus);
-
-        // fallback: if login API doesn't return it, use stored value from send-otp
-        if (onboardingStatus === undefined) {
-          const storedStatus = await localStorage.getItem("userOnboardingStatus");
-          onboardingStatus = storedStatus === "true";
-          console.log("Using stored onboarding status:", onboardingStatus);
-        }
-
-       let userType = response.data?.userType;
-
-        if (!userType) {
-          const storedType = await localStorage.getItem('userType');
-          userType = storedType;
-        }
-
-        console.log('userType:', userType);
-
-        if (onboardingStatus === true) {
-          if (userType === 'SUPPLIER') {
-            router.replace('/(supplier)/(tabs)/dashboard');
-          } else if (userType === 'RETAILER') {
-  // ── ADDED: Fetch and store shop list for this retailer ──
-  try {
-    const retailerId = storedUserId;
-    const shopResponse = await axiosInstance.get(`/api/shops/RetailerShop/${retailerId}`);
-    const shops = shopResponse.data; // now an array of ShopDTO
-
-    if (shops && shops.length > 0) {
-      await secureStorage.setItem('shopsList', JSON.stringify(shops));
-      await secureStorage.setItem('shopId', shops[0].id); // default to first shop
-      console.log('✅ shops saved, default shopId:', shops[0].id);
-    } else {
-      console.warn('⚠️ No shops found for retailer:', retailerId);
-    }
-  } catch (shopError) {
-  if (axios.isAxiosError(shopError)) {
-    console.error('Failed to fetch shops for retailer:', shopError.response?.data || shopError.message);
-  } else if (shopError instanceof Error) {
-    console.error('Failed to fetch shops for retailer:', shopError.message);
-  } else {
-    console.error('Failed to fetch shops for retailer:', shopError);
-  }
-}
-  // ── END ADDED ──
-
-  router.replace('/(retailer)/(tabs)/home');
-} else {
-            router.replace('/(auth)/personalProfile');
-          }
-        } else {
-          router.replace('/(auth)/personalProfile');
-        }
+        setErrorMessage(data.message ?? 'Could not send a code.');
+        return;
       }
-    } catch (error: any) {
-      // Verification failures are handled below with an in-app message. Keep this
-      // diagnostic out of console.error so Expo LogBox is reserved for unhandled errors.
-      console.log('OTP verification failed:', error.response?.data || error.message);
+      await secureStorage.setItem('otpSessionId', data.orderId);
+      setOtp(['', '', '', '', '', '']);
+      setShowSuccessMessage(true);
+    } catch {
       setIsError(true);
+      setErrorMessage('Could not send a code. Please try again.');
+    } finally {
+      sending.current = false;
+    }
+  }
 
-      if (error.response?.status === 400) {
-        setErrorMessage('Invalid OTP. Please check and try again.');
-      } else if (error.response?.status === 404) {
-        setErrorMessage('OTP session expired. Please resend OTP.');
-      } else if (error.response?.status === 500) {
-        setErrorMessage('Server error. Please try again later.');
-      } else {
-        setErrorMessage('Incorrect OTP or verification failed.');
+  async function handleContinue() {
+    if (verifying.current || sending.current) return;
+    if (!isOtpComplete || !deviceId) {
+      setIsError(true);
+      setErrorMessage(!isOtpComplete ? 'Enter the complete six-digit code.' : 'Could not identify this device. Go back and try again.');
+      return;
+    }
+    verifying.current = true;
+    setIsVerifying(true);
+    try {
+      const orderId = await secureStorage.getItem('otpSessionId');
+      if (!orderId) {
+        setIsError(true);
+        setErrorMessage('No sign-in session. Request another code.');
+        return;
       }
-
+      const { data } = await axiosInstance.post('/api/auth/login', {
+        phoneNumber: normalizedPhoneNumber, otpNumber: Number(otp.join('')), orderId, deviceId,
+      });
+      if (!data.jwtToken || !data.userId) throw new Error('Sign-in did not return an account.');
+      await secureStorage.setItem('token', data.jwtToken);
+      await secureStorage.setItem('jwtToken', data.jwtToken);
+      if (data.refreshToken) await secureStorage.setItem('refreshToken', data.refreshToken);
+      await secureStorage.setItem('userId', data.userId);
+      await secureStorage.setItem('businessId', data.userId);
+      await secureStorage.setItem('phoneNumber', data.phoneNumber || normalizedPhoneNumber);
+      await secureStorage.removeItem('otpSessionId');
+      await localStorage.setItem('userOnboardingStatus', String(data.userOnboardingStatus));
+      await localStorage.setItem('userType', data.userType ?? '');
+      await secureStorage.removeItem('shopId');
+      await secureStorage.removeItem('shopsList');
+      if (data.userOnboardingStatus && data.userType === 'SUPPLIER') {
+        router.replace('/(supplier)/(tabs)/dashboard');
+      } else if (data.userOnboardingStatus && data.userType === 'RETAILER') {
+        try {
+          const { data: shops } = await axiosInstance.get('/api/shops/RetailerShop/' + encodeURIComponent(data.userId));
+          if (Array.isArray(shops) && shops.length) {
+            await secureStorage.setItem('shopsList', JSON.stringify(shops));
+            await secureStorage.setItem('shopId', shops[0].id);
+          }
+        } catch {
+          // Sign-in remains valid even if the shop list is temporarily unavailable.
+        }
+        router.replace('/(retailer)/(tabs)/home');
+      } else {
+        router.replace('/(auth)/personalProfile');
+      }
+    } catch {
+      setIsError(true);
+      setErrorMessage('The code could not be verified. Check it or request a new one.');
       setOtp(['', '', '', '', '', '']);
       inputRefs.current[0]?.focus();
     } finally {
+      verifying.current = false;
       setIsVerifying(false);
     }
-  };
+  }
 
   const handleChangeNumber = () => router.back();
 
@@ -383,23 +217,10 @@ export default function OTPVerification() {
             />
           </View>
           <ThemedText style={styles.title}>
-            Enter the 6 digit code sent via SMS to{'\n'}
+            Enter the 6 digit code sent on WhatsApp to{'\n'}
             {phoneNumber}
           </ThemedText>
 
-          {/* {__DEV__ && devOtp && ( */}
-          { devOtp && (
-            <ThemedText
-              style={{
-                textAlign: 'center',
-                marginBottom: 16,
-                color: '#2E7D32',
-                fontWeight: '600',
-              }}
-            >
-              DEV OTP: {devOtp}
-            </ThemedText>
-          )}
 
           <View style={styles.otpContainer}>
             {otp.map((digit, index) => (

@@ -7,7 +7,7 @@ import com.sattva.dto.InvoiceDTO;
 public interface InvoiceService {
     InvoiceDTO generateInvoice(String supplierId, String orderId, Double deliveryCharge);
     List<InvoiceDTO> getInvoicesForSupplier(String supplierId);
-    InvoiceDTO viewInvoice(String invoiceId);
+    InvoiceDTO viewInvoice(String invoiceId, String actorId);
 
     // Fetch all invoices for a given retailer
     List<InvoiceDTO> getInvoicesForRetailer(String retailerId);

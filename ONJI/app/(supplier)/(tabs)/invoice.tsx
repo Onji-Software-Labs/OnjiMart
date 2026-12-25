@@ -14,14 +14,11 @@ import { Feather } from "@expo/vector-icons";
 import { router, useRouter } from "expo-router";
 import { getSupplierInvoices, InvoiceItem } from "@/lib/api/invoice";
 import { secureStorage } from "@/lib/secureStorage";
-import CreditSummaryCard from "@/components/credit/CreditSummaryCard";
-import CreditInsightsBanner from "@/components/credit/CreditInsightsBanner";
 import SegmentedControl from "@/components/credit/SegmentedControl";
 import SearchFilterBar from "@/components/SearchFilterBar";
-import CreditCard, { CreditItem } from "@/components/credit/CreditCard"; // TODO: confirm this is the real path/export for CreditCard + CreditItem
+import { listCreditRequests, type CreditRequest, type CreditStatus } from "@/lib/api/credit";
+import { useFocusEffect } from "expo-router";
 
-const ONGOING_CREDITS: CreditItem[] = [];
-const NEW_REQUESTS: CreditItem[] = [];
 
 // Resolves the business name shown on a card.
 // 1. Uses a real backend-provided name if one exists and isn't a known placeholder value.
@@ -65,10 +62,22 @@ export default function FinanceScreen() {
   const [loading, setLoading] = useState<boolean>(true);
   const [supplierId, setSupplierId] = useState<string | null>(null);
 
-  // ---- Credit-only state ----
-  const [creditSubTab, setCreditSubTab] = useState<"New Requests (5+)" | "Ongoing Credit">(
-    "New Requests (5+)"
-  );
+  const [creditSubTab, setCreditSubTab] = useState("New requests");
+  const [creditList, setCreditList] = useState<CreditRequest[]>([]);
+  const [creditError, setCreditError] = useState("");
+  const [creditLoading, setCreditLoading] = useState(false);
+  useFocusEffect(React.useCallback(() => {
+    if (!supplierId || view !== "Credit") return;
+    let active = true;
+    const states: Record<string,CreditStatus> = {"New requests":"NEW","Approved":"ONGOING","Declined":"DECLINED"};
+    setCreditError("");
+    setCreditLoading(true);
+    setCreditList([]);
+    listCreditRequests(supplierId, states[creditSubTab]).then(items=>{if(active)setCreditList(items);})
+      .catch(()=>{if(active)setCreditError("Could not load credit requests.");})
+      .finally(()=>{if(active)setCreditLoading(false);});
+    return ()=>{active=false;};
+  },[supplierId,creditSubTab,view]));
 
   // Step 1: Get the logged-in supplier's ID
   useEffect(() => {
@@ -118,10 +127,7 @@ export default function FinanceScreen() {
     return matchesTab && matchesSearch;
   });
 
-  const creditList = creditSubTab === "Ongoing Credit" ? ONGOING_CREDITS : NEW_REQUESTS;
-  const creditVariant = creditSubTab === "Ongoing Credit" ? "ongoing" : "request";
-
-  const openCreditDetails = (item: CreditItem) => {
+  const openCreditDetails = (item: CreditRequest) => {
     routerHook.push({
       pathname: "/(supplier)/CreditDetailsScreen",
       params: { creditId: item.id },
@@ -216,23 +222,13 @@ export default function FinanceScreen() {
               Supplier Credit
             </Text>
             <Text style={{ fontSize: 12.5, color: "#6B7280", marginBottom: 16 }}>
-              Manage & track outstanding balances for your wholesale partners.
+              Review requests from retailers. Approval does not record a payment or issue credit funds.
             </Text>
 
-            <CreditSummaryCard
-              totalCreditAvailable="$18,500"
-              utilizationRate="64.2%"
-              activeAccounts={28}
-              outstandingTotal="92,590"
-              upcomingPayments={5}
-              priorityLabel="Priority"
-            />
-
-            <CreditInsightsBanner />
 
             <View style={{ marginBottom: 16 }}>
               <SegmentedControl
-                options={["New Requests (5+)", "Ongoing Credit"]}
+                options={["New requests", "Approved", "Declined"]}
                 activeOption={creditSubTab}
                 onChange={(tab) => setCreditSubTab(tab as typeof creditSubTab)}
               />
@@ -240,18 +236,15 @@ export default function FinanceScreen() {
 
             <SearchFilterBar value={searchQuery} onChangeText={setSearchQuery} />
 
-            {creditList.map((item) => (
-              <CreditCard
-                key={item.id}
-                item={item}
-                variant={creditVariant}
-                onNudge={openCreditDetails}
-                onDetails={openCreditDetails}
-                onCall={(i) => console.log("Call supplier:", i.supplierName)}
-                onAccept={(i) => console.log("Accept request:", i.id)}
-                onDecline={(i) => console.log("Decline request:", i.id)}
-                onViewExisting={openCreditDetails}
-              />
+            {!!creditError && <Text accessibilityRole="alert">{creditError}</Text>}
+            {creditLoading && <Text>Loading requests…</Text>}
+            {!creditLoading && !creditError && creditList.length === 0 && <Text>No requests in this group.</Text>}
+            {creditList.filter(item => (item.retailerName || "").toLowerCase().includes(searchQuery.toLowerCase())).map(item => (
+              <TouchableOpacity accessibilityRole="button" key={item.id} onPress={() => openCreditDetails(item)}
+                style={{padding:16,backgroundColor:"#fff",borderRadius:12,marginVertical:5}}>
+                <Text style={{fontWeight:"700"}}>{item.retailerName || "Retailer"}</Text>
+                <Text>{item.status === "NEW" ? "Awaiting decision" : item.status === "ONGOING" ? "Approved" : "Declined"}</Text>
+              </TouchableOpacity>
             ))}
           </>
         )}

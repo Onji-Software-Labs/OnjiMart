@@ -206,6 +206,11 @@ public class OrderController {
         );
     }
 
+    @PutMapping("/{orderId}/cancel")
+    public ResponseEntity<OrderDTO> cancelOrder(@PathVariable String orderId) {
+        return ResponseEntity.ok(orderService.cancelOrder(orderId, actorId()));
+    }
+
     @PutMapping("/{orderId}/deliver")
     public ResponseEntity<OrderDTO> markDelivered(@PathVariable String orderId,
                                                  @AuthenticationPrincipal User supplier) {
