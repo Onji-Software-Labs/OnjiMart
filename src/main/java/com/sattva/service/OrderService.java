@@ -10,10 +10,10 @@ import com.sattva.enums.OrderItemStatus;
 import com.sattva.enums.OrderStatus;
 
 public interface OrderService {
-    OrderDTO createOrderFromCart(CreateOrderRequestDTO request);
+    OrderDTO createOrderFromCart(CreateOrderRequestDTO request, String retailerId);
     List<OrderDTO> getOrdersBySupplierId(String supplierId);
-    OrderItemDTO updateOrderItemStatus(String orderId, String itemId, OrderItemStatus status);
-    public OrderItemDTO fulfillOrderItem(String orderId, String itemId, Double unitPrice, Integer fulfilledQuantity);
+    OrderItemDTO updateOrderItemStatus(String orderId, String itemId, OrderItemStatus status, String supplierId);
+    public OrderItemDTO fulfillOrderItem(String orderId, String itemId, Double unitPrice, Integer fulfilledQuantity, String supplierId);
 
     // Get all retailer orders
     List<OrderDTO> getOrdersByRetailerId(String retailerId);
@@ -31,12 +31,13 @@ public interface OrderService {
     List<OrderDTO> getOrdersBySupplierAndRetailer(String supplierId,String retailerId);
 
     // Get retailer order details by order ID
-    OrderDTO getOrderById(String orderId);
+    OrderDTO getOrderById(String orderId, String actorId);
 
     // Edit all order items before supplier confirms the order.
-    OrderDTO editOrder(String orderId,EditOrderRequestDTO request);
+    OrderDTO editOrder(String orderId,EditOrderRequestDTO request, String supplierId);
 
     //Fullfill the complete order after supplier confirmation.
-    OrderDTO fulfillOrder(String orderId);
+    OrderDTO fulfillOrder(String orderId, String supplierId);
+    OrderDTO markDelivered(String orderId, String supplierId);
 
 }

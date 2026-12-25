@@ -12,6 +12,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import java.util.Arrays;
+import com.sattva.model.User;
+import com.sattva.exception.UnauthorizedException;
+import com.sattva.exception.ForbiddenException;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 import java.util.List;
 
@@ -28,7 +33,7 @@ public class OrderController {
     @PostMapping("/submit")
     public ResponseEntity<OrderDTO> createOrderFromCart(@RequestBody CreateOrderRequestDTO request) {
         // Create the order from the cart
-        OrderDTO order = orderService.createOrderFromCart(request);
+        OrderDTO order = orderService.createOrderFromCart(request, actorId());
         return ResponseEntity.ok(order);
     }
 
@@ -36,6 +41,7 @@ public class OrderController {
 //    @PreAuthorize("hasRole('ROLE_SUPPLIER')")
     @GetMapping("/supplier/{supplierId}")
     public ResponseEntity<List<OrderDTO>> getOrdersBySupplier(@PathVariable String supplierId) {
+        requireOwner(supplierId);
         List<OrderDTO> orders = orderService.getOrdersBySupplierId(supplierId);
         return ResponseEntity.ok(orders);
     }
@@ -48,7 +54,7 @@ public class OrderController {
             @PathVariable String itemId,
             @RequestParam OrderItemStatus status) {
         
-        OrderItemDTO updatedItem = orderService.updateOrderItemStatus(orderId, itemId, status);
+        OrderItemDTO updatedItem = orderService.updateOrderItemStatus(orderId, itemId, status, actorId());
         return ResponseEntity.ok(updatedItem);
     }
     
@@ -61,13 +67,14 @@ public class OrderController {
             @RequestParam(required = false) Integer fulfilledQuantity) {
 
         // Updated the service method to accept fulfilledQuantity as an argument
-        OrderItemDTO updatedItem = orderService.fulfillOrderItem(orderId, itemId, unitPrice, fulfilledQuantity);
+        OrderItemDTO updatedItem = orderService.fulfillOrderItem(orderId, itemId, unitPrice, fulfilledQuantity, actorId());
         return ResponseEntity.ok(updatedItem);
     }
     // Endpoint for retailer to view all orders
     @GetMapping("/retailer/{retailerId}")
     public ResponseEntity<List<OrderDTO>> getAllOrdersByRetailer(
             @PathVariable String retailerId) {
+        requireOwner(retailerId);
 
         List<OrderDTO> orders =
                 orderService.getOrdersByRetailerId(retailerId);
@@ -80,6 +87,7 @@ public class OrderController {
     public ResponseEntity<List<OrderDTO>> getOrdersByRetailer(
             @PathVariable String retailerId,
             @RequestParam String filter) {
+        requireOwner(retailerId);
 
         List<OrderStatus> statuses;
 
@@ -112,6 +120,7 @@ public class OrderController {
     public ResponseEntity<List<OrderDTO>> getOrdersByRetailerAndSupplier(
             @PathVariable String retailerId,
             @PathVariable String supplierId) {
+        requireOwner(retailerId);
 
         // Fetch retailer orders for specific supplier
         List<OrderDTO> orders =
@@ -126,6 +135,7 @@ public class OrderController {
     // Endpoint for supplier to view orders by filter
     @GetMapping("/supplier/{supplierId}/filter")
     public ResponseEntity<List<OrderDTO>> getOrdersBySupplierAndStatus(@PathVariable String supplierId,@RequestParam String filter) {
+        requireOwner(supplierId);
 
         List<OrderStatus> statuses;
 
@@ -161,6 +171,7 @@ public class OrderController {
     public ResponseEntity<List<OrderDTO>> getOrdersBySupplierAndRetailer(
             @PathVariable String supplierId,
             @PathVariable String retailerId) {
+        requireOwner(supplierId);
 
         // Fetch supplier orders for specific retailer
         List<OrderDTO> orders =
@@ -178,7 +189,7 @@ public class OrderController {
             @PathVariable String orderId) {
 
         // Fetch order details
-        OrderDTO order = orderService.getOrderById(orderId);
+        OrderDTO order = orderService.getOrderById(orderId, actorId());
 
         return ResponseEntity.ok(order);
     }
@@ -191,8 +202,15 @@ public class OrderController {
             @RequestBody EditOrderRequestDTO request) {
 
         return ResponseEntity.ok(
-                orderService.editOrder(orderId, request)
+                orderService.editOrder(orderId, request, actorId())
         );
+    }
+
+    @PutMapping("/{orderId}/deliver")
+    public ResponseEntity<OrderDTO> markDelivered(@PathVariable String orderId,
+                                                 @AuthenticationPrincipal User supplier) {
+        if (supplier == null) throw new UnauthorizedException("Sign in to mark an order delivered.");
+        return ResponseEntity.ok(orderService.markDelivered(orderId, supplier.getId()));
     }
 
     // Fulfill the complete order after supplier confirmation.
@@ -201,8 +219,20 @@ public class OrderController {
             @PathVariable String orderId) {
 
         return ResponseEntity.ok(
-                orderService.fulfillOrder(orderId)
+                orderService.fulfillOrder(orderId, actorId())
         );
     }
 
+
+    private static String actorId() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof User user)) {
+            throw new UnauthorizedException("Sign in to access orders.");
+        }
+        return user.getId();
+    }
+
+    private static void requireOwner(String ownerId) {
+        if (!ownerId.equals(actorId())) throw new ForbiddenException("You can only access your own orders.");
+    }
 }

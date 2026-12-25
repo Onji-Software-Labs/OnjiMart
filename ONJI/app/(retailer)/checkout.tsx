@@ -13,20 +13,11 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons, Feather } from "@expo/vector-icons";
 import { TextInput } from "react-native";
+import { nextDeliveryDays } from "@/lib/deliverySlots";
 import { submitOrder } from "@/lib/api/order";
 import axiosInstance from "@/lib/api/axiosConfig";
 import { secureStorage } from "@/lib/secureStorage";
 import SuccessPopup from "@/components/retailer/SuccessPopup";
-
-const days = [
-  { day: "Sun", date: "Mar 24", available: true },
-  { day: "Mon", date: "Mar 25", available: true },
-  { day: "Tue", date: "Mar 26", available: true },
-  { day: "Wed", date: "Mar 25", available: false },
-  { day: "Thu", date: "Mar 27", available: true },
-  { day: "Fri", date: "Mar 28", available: true },
-  { day: "Sat", date: "Mar 29", available: false },
-];
 
 const timeSlots = [
   { label: "Morning", time: "7 am – 12 pm", available: true },
@@ -34,10 +25,17 @@ const timeSlots = [
   { label: "Evening", time: "3 pm – 6 pm", available: true },
 ];
 
+function axiosInstanceError(err: unknown) {
+  const error = err as { response?: { data?: { error?: string } }; message?: string };
+  return error?.response?.data?.error || error?.message || "Order failed. Try again.";
+}
+
 export default function CheckoutScreen() {
   const router = useRouter();
 const { cart } = useLocalSearchParams();
-const parsedCart = cart ? JSON.parse(cart as string) : null;
+const parsedCart = React.useMemo(() => {
+  try { return typeof cart === "string" ? JSON.parse(cart) : null; } catch { return null; }
+}, [cart]);
 
 // ✅ access cartId like this:
 const cartId = parsedCart?.cartId;
@@ -45,19 +43,27 @@ const supplierId = parsedCart?.supplierId;
 const supplierName = parsedCart?.supplierName;
 // const items = parsedCart?.items;
 
-const [selectedDay, setSelectedDay] = useState("Thu");
-const [selectedTime, setSelectedTime] = useState("Morning0");
+const [days] = useState(nextDeliveryDays);
+const [selectedDay, setSelectedDay] = useState(days[0].key);
+const [selectedTime, setSelectedTime] = useState(timeSlots[0].label);
 const [loading, setLoading] = useState(false);
 const [showSuccessPopup, setShowSuccessPopup] = useState(false);
 const [submittedOrderId, setSubmittedOrderId] = useState<string | number | null>(null);
-const [quantities, setQuantities] = useState<{ [key: string]: string }>({});
+const [quantities, setQuantities] = useState<Record<string, number>>({});
+const pending = React.useRef(false);
+const [error, setError] = useState("");
 
 
 
 
 // ─── inside the component ───
 
-const [items, setItems] = useState<any[]>(parsedCart?.items ?? []);
+const [ready, setReady] = useState(false);
+const [items, setItems] = useState<any[]>([]);
+React.useEffect(() => {
+  setItems(Array.isArray(parsedCart?.items) ? parsedCart.items : []);
+  setReady(true);
+}, [parsedCart]);
 
 const getAuthHeader = async () => {
   const tok =
@@ -66,27 +72,11 @@ const getAuthHeader = async () => {
   return tok ? { Authorization: `Bearer ${tok}` } : {};
 };
 
-// debounce timers per product, same pattern as the order screen
-const debounceRef = React.useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-
-const updateQuantity = (productId: string, quantity: number) => {
-  if (debounceRef.current[productId]) clearTimeout(debounceRef.current[productId]);
-
-  debounceRef.current[productId] = setTimeout(async () => {
-    try {
-      const headers = await getAuthHeader();
-      await axiosInstance.put(
-        `/api/carts/${cartId}/update`,
-        null,
-        { params: { productId, quantity }, headers }
-      );
-    } catch (e: any) {
-      console.log("[updateQuantity] error:", e?.message);
-    }
-  }, 800);
-};
 
 const deleteItem = async (productId: string) => {
+  if (pending.current) return;
+  pending.current = true;
+  setLoading(true);
   try {
     const headers = await getAuthHeader();
     await axiosInstance.delete(`/api/carts/${cartId}/remove`, {
@@ -97,11 +87,15 @@ const deleteItem = async (productId: string) => {
     setItems((prev) => prev.filter((it) => (it.productId ?? it.itemId) !== productId));
   } catch (e: any) {
     console.log("[deleteItem] error:", e?.message);
-    alert("Failed to remove item. Try again.");
+    setError("Could not remove that item. Try again.");
+  } finally {
+    pending.current = false;
+    setLoading(false);
   }
 };
 
-  if (!parsedCart) return null;
+  if (!ready) return <Text>Loading checkout…</Text>;
+  if (!cartId) return <Text>Open a cart before checking out.</Text>;
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -120,7 +114,7 @@ const deleteItem = async (productId: string) => {
           <View style={styles.supplierAvatar} />
           <View>
             <Text style={styles.supplierName}>{parsedCart.supplierName}</Text>
-            <Text style={styles.supplierSub}>Aslam</Text>
+
           </View>
         </View>
 
@@ -130,22 +124,22 @@ const deleteItem = async (productId: string) => {
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           {days.map((item) => (
             <TouchableOpacity
-              key={item.day}
+              key={item.key}
               disabled={!item.available}
-              onPress={() => setSelectedDay(item.day)}
+              onPress={() => setSelectedDay(item.key)}
               style={[
                 styles.dayBox,
-                selectedDay === item.day && styles.dayBoxActive,
+                selectedDay === item.key && styles.dayBoxActive,
                 !item.available && styles.dayBoxDisabled,
               ]}
             >
-              {selectedDay === item.day && (
+              {selectedDay === item.key && (
                 <View style={styles.dotIndicator} />
               )}
               <Text
                 style={[
                   styles.dayText,
-                  selectedDay === item.day && styles.dayTextActive,
+                  selectedDay === item.key && styles.dayTextActive,
                   !item.available && styles.dayTextDisabled,
                 ]}
               >
@@ -154,7 +148,7 @@ const deleteItem = async (productId: string) => {
               <Text
                 style={[
                   styles.dateText,
-                  selectedDay === item.day && styles.dayTextActive,
+                  selectedDay === item.key && styles.dayTextActive,
                   !item.available && styles.dayTextDisabled,
                 ]}
               >
@@ -173,14 +167,14 @@ const deleteItem = async (productId: string) => {
         </Text>
 
         <View style={styles.timeRow}>
-          {timeSlots.map((slot, i) => (
+          {timeSlots.map((slot) => (
             <TouchableOpacity
-              key={i}
+              key={slot.label}
               disabled={!slot.available}
-              onPress={() => setSelectedTime(slot.label + i)}
+              onPress={() => setSelectedTime(slot.label)}
               style={[
                 styles.timeBox,
-                selectedTime === slot.label + i && styles.timeBoxActive,
+                selectedTime === slot.label && styles.timeBoxActive,
                 !slot.available && styles.timeBoxDisabled,
               ]}
             >
@@ -188,10 +182,10 @@ const deleteItem = async (productId: string) => {
                 <View
                   style={[
                     styles.radioOuter,
-                    selectedTime === slot.label + i && styles.radioOuterActive,
+                    selectedTime === slot.label && styles.radioOuterActive,
                   ]}
                 >
-                  {selectedTime === slot.label + i && (
+                  {selectedTime === slot.label && (
                     <View style={styles.radioInner} />
                   )}
                 </View>
@@ -212,22 +206,13 @@ const deleteItem = async (productId: string) => {
 
         <View style={styles.qtyHeader}>
           <Text style={styles.sectionTitle}>Quantity</Text>
-          <TouchableOpacity style={styles.addItemsBtn}>
-            <Text style={styles.addItemsText}>Add items</Text>
-            <View style={styles.addItemsIcon}>
-              <Text style={styles.addItemsPlus}>+</Text>
-            </View>
-          </TouchableOpacity>
         </View>
 
-        <Text style={styles.minOrderNote}>
-          Minimum total order quantity 300kg*
-        </Text>
 
 {items.map((item: any, index: number) => {
   const productId = item.productId ?? item.itemId;
   const qty = Number(quantities[productId] ?? item.quantity ?? 0);
-  const totalPrice = (qty * (item.price ?? 0)).toFixed(0);
+  const totalPrice = (qty * (item.price ?? 0)).toFixed(2);
 
   return (
     <View
@@ -259,17 +244,16 @@ const deleteItem = async (productId: string) => {
             style={styles.customKgInput}
             value={String(qty)}
             keyboardType="numeric"
+            editable={!loading}
             selectTextOnFocus
             onChangeText={(val) => {
               const n = parseInt(val.replace(/[^0-9]/g, ""), 10);
-              if (isNaN(n) || n < 0) return;
-
-              setQuantities((prev) => ({ ...prev, [productId]: n }));
+              if (!Number.isSafeInteger(n) || n < 0 || pending.current) return;
 
               if (n === 0) {
-                deleteItem(productId); // qty 0 = remove, same as the order screen
+                void deleteItem(productId);
               } else {
-                updateQuantity(productId, n);
+                setQuantities((prev) => ({ ...prev, [productId]: n }));
               }
             }}
           />
@@ -278,10 +262,6 @@ const deleteItem = async (productId: string) => {
         <Text style={styles.totalPrice}>₹{totalPrice}</Text>
       </View>
 
-      <TouchableOpacity style={styles.itemAction}>
-        <Feather name="bookmark" size={18} color="#444" />
-        <Text style={styles.itemActionText}>Save</Text>
-      </TouchableOpacity>
 
       <TouchableOpacity style={styles.itemAction} onPress={() => deleteItem(productId)}>
         <Feather name="trash-2" size={18} color="#444" />
@@ -294,34 +274,36 @@ const deleteItem = async (productId: string) => {
 
       {/* BOTTOM BAR */}
       <View style={styles.bottomBar}>
-        <View style={styles.deliverRow}>
-          <Text style={styles.deliverText}>
-            Deliver to:{" "}
-            <Text style={styles.deliverBold}>North west, Ambalpady</Text>
-          </Text>
-          <TouchableOpacity style={styles.changeStorePill}>
-            <Text style={styles.changeStoreLabel}>Store 1</Text>
-            <Text style={styles.changeStoreLink}>Change</Text>
-          </TouchableOpacity>
-        </View>
+        {!!error && <Text accessibilityRole="alert">{error}</Text>}
 
         <TouchableOpacity
           style={styles.placeOrderBtn}
-          disabled={loading}
+          disabled={loading || !items.length}
           onPress={async () => {
+            if (pending.current || !items.length) return;
+            pending.current = true;
+            setError("");
             try {
-              console.log("Placing order with:", cartId, selectedDay, selectedTime);
               setLoading(true);
-              const order = await submitOrder(cartId, selectedDay, selectedTime);
-              console.log("Order success:", order);
+              const headers = await getAuthHeader();
+              const updates = items.map(async item => {
+                const productId = item.productId ?? item.itemId;
+                const quantity = quantities[productId];
+                if (quantity > 0 && Number(item.quantity) !== quantity) {
+                  await axiosInstance.put('/api/carts/' + cartId + '/update', null, {params:{productId,quantity},headers});
+                }
+              });
+              const results = await Promise.allSettled(updates);
+              if (results.some(result => result.status === "rejected")) throw new Error("Cart changes could not be saved. Try again.");
+              await submitOrder(cartId, selectedDay, selectedTime);
               router.replace({
                 pathname: "/(retailer)/(tabs)/cart",
                 params: { success: "true", tab: "orders" },   // ✅ ajout de tab: "orders"
               });
             } catch (err) {
-              console.log(err);
-              alert("Order failed. Try again.");
+              setError(axiosInstanceError(err));
             } finally {
+              pending.current = false;
               setLoading(false);
             }
           }}
@@ -338,7 +320,7 @@ const deleteItem = async (productId: string) => {
           setShowSuccessPopup(false);
           if (submittedOrderId) {
             router.replace({
-              pathname: "/(supplier)/orderDetails",
+              pathname: "/(retailer)/orderDetails",
               params: { orderId: String(submittedOrderId) },
             });
             return;

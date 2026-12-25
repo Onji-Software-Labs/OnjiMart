@@ -17,7 +17,7 @@ import { Image } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useEffect } from "react";
 import axiosInstance from "@/lib/api/axiosConfig";
-import { editOrder } from "@/lib/api/order";
+import { editOrder, markOrderDelivered } from "@/lib/api/order";
 
 
 const AVATAR = require("../../assets/images/3davatar.png");
@@ -26,26 +26,41 @@ import { useState } from "react";
 export default function OrderDetails() {
 
     const { orderId } = useLocalSearchParams();
-    console.log("ORDER ID:", orderId);
     const [order, setOrder] = useState<any>(null);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState("");
 
     const [isEditing, setIsEditing] = useState(false);
     const [showEditedOrder, setShowEditedOrder] = useState(false);
     const [hasEditedOrder, setHasEditedOrder] = useState(false);
-    const disableActions = hasEditedOrder && !showEditedOrder;
+    const [delivering, setDelivering] = useState(false);
+    const sendingDelivery = React.useRef(false);
+    const [deliveryError, setDeliveryError] = useState("");
+    const disableActions = order?.status !== "NEW" || (hasEditedOrder && !showEditedOrder);
+    async function deliver() {
+        if (sendingDelivery.current || order?.status !== "PROCESSING") return;
+        sendingDelivery.current = true;
+        setDelivering(true);
+        setDeliveryError("");
+        try {
+            const updated = await markOrderDelivered(order.id);
+            setOrder(updated);
+        } catch (error: any) {
+            setDeliveryError(error?.response?.data?.error || "Could not mark order delivered. Try again.");
+        } finally {
+            sendingDelivery.current = false;
+            setDelivering(false);
+        }
+    }
 
     
 
     const fetchOrderDetails = async () => {
+    setLoadError("");
     try {
         const res = await axiosInstance.get(
         `/api/orders/${orderId}`
         );
-
-        console.log("ORDER DETAILS");
-        console.log(res.data);
-        console.log(JSON.stringify(res.data, null, 2));
 
         setOrder(res.data);
 
@@ -74,49 +89,24 @@ export default function OrderDetails() {
             emoji: "📦",
         }))
         );
-    } catch (err) {
-        console.log(err);
+    } catch {
+        setOrder(null);
+        setLoadError("Could not load this order. Check your connection and sign-in.");
     } finally {
         setLoading(false);
     }
     };
 
     
-    const [items, setItems] = useState<any[]>([
-    {
-        id: 1,
-        name: "Roma Tomatoes",
-        emoji: "🍅",
-        quantity: "45",
-        price: "90",
-    },
-    {
-        id: 2,
-        name: "Red Onions",
-        emoji: "🧅",
-        quantity: "45",
-        price: "90",
-    },
-    {
-        id: 3,
-        name: "Roma Tomatoes",
-        emoji: "🍅",
-        quantity: "45",
-        price: "90",
-    },
-    ]);
-
-    const [originalItems, setOriginalItems] = useState(
-        items.map(item => ({ ...item }))
-    );
-
-    const [oldItems] = useState(
-        items.map(item => ({ ...item }))
-    );
+    const [items, setItems] = useState<any[]>([]);
+    const [originalItems, setOriginalItems] = useState<any[]>([]);
 
     useEffect(() => {
     if (orderId) {
         fetchOrderDetails();
+    } else {
+        setLoadError("No order selected.");
+        setLoading(false);
     }
     }, [orderId]);
 
@@ -134,8 +124,12 @@ export default function OrderDetails() {
     );
     }
 
-    console.log("ORDER STATE");
-    console.log(order);
+    if (!order) return (
+        <SafeAreaView style={{ flex: 1, padding: 24 }}>
+            <Text accessibilityRole="alert">{loadError || "Order unavailable."}</Text>
+            <TouchableOpacity accessibilityRole="button" onPress={() => router.back()}><Text>Go back</Text></TouchableOpacity>
+        </SafeAreaView>
+    );
     const oldSubtotal = order.items.reduce(
     (sum: number, item: any) =>
         sum + item.requestedQuantity * item.unitPrice,
@@ -915,7 +909,7 @@ console.log("Calculated Total:", totalOrderItems);
             {isEditing ? "Edit Item Details" : "Order Items"}
             </Text>
 
-            {!isEditing && (
+            {!isEditing && order.status === "NEW" && (
 
             <TouchableOpacity
             disabled={hasEditedOrder && !showEditedOrder}
@@ -1304,6 +1298,15 @@ console.log("Calculated Total:", totalOrderItems);
 
             <>
             {/* Buttons Row */}
+            {!!deliveryError && <Text accessibilityRole="alert">{deliveryError}</Text>}
+            {order?.status === "PROCESSING" && (
+                <TouchableOpacity accessibilityRole="button" onPress={deliver} disabled={delivering}
+                    style={{backgroundColor:"#2E7D32",borderRadius:12,padding:16,alignItems:"center"}}>
+                    <Text style={{color:"white",fontWeight:"600"}}>{delivering ? "Saving…" : "Mark delivered"}</Text>
+                </TouchableOpacity>
+            )}
+            {order?.status === "COMPLETED" && <Text accessibilityRole="text">Delivered</Text>}
+            {order?.status === "NEW" && (
             
 
             <TouchableOpacity
@@ -1327,33 +1330,7 @@ console.log("Calculated Total:", totalOrderItems);
                 </Text>
             </TouchableOpacity>
 
-            <View style={{height:14}} />
-
-            <TouchableOpacity
-            disabled={disableActions}
-            style={{
-            backgroundColor:
-            !disableActions
-                ? "#E8F5E9"
-                : "#F3F4F6",
-            borderRadius:12,
-            paddingVertical:18,
-            alignItems:"center",
-            }}
-            >
-            <Text
-            style={{
-            color:
-            !disableActions
-                ? "#1F7A34"
-                : "#9CA3AF",
-            fontWeight:"600",
-            fontSize:17,
-            }}
-            >
-            Fulfill Order & Reschedule delivery
-            </Text>
-            </TouchableOpacity>
+            )}
 
             </>
 
