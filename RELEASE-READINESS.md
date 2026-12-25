@@ -21,3 +21,10 @@ Run the frontend TypeScript check and Expo web export. Run the backend OtpChalle
 - Checkout requires an accepted connection. It does not require the retailer or supplier to change any WhatsApp or account configuration for local fixture testing.
 - The local integration regression uses two synthetic businesses and exercises connect, refresh, cancel, resend, acceptance, order, fulfilment and invoice. This is independent of native device QA.
 - Do not open a PR, merge to main, or dispatch a release workflow just to test changes under ONJI. Existing GitHub workflows can trigger EAS Android builds and email a build link on main. Use non-distributing local tests unless the release path is intentionally approved. Browser checks are not native-device proof.
+
+
+## Invoice acceptance
+
+- The persisted invoice total already includes delivery. For 10 requested at INR 20, six fulfilled and INR 30 delivery, both roles must see INR 120 subtotal, INR 30 delivery and INR 150 total. Local MySQL verifies issue, retry, detail and both role lists; invoicing does not deduct stock or collect payment.
+- From either role's invoice details, Chrome can open the invoice print view and save it as PDF; local browser fixtures checked both screens and generated PDF files. On Android/iOS the action generates a file for the system share sheet; verify this on actual devices before release. The document is not a tax-compliance sign-off.
+- Run the shared invoice document regression with Node 24: node --test ONJI/scripts/invoice-document.test.mjs

@@ -6,11 +6,12 @@ import {
   TouchableOpacity,
   Image,
   ActivityIndicator,
-  Share,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 import { getInvoiceById, InvoiceDetailsResponse } from "@/lib/api/invoice";
+import { invoiceAmounts } from "@/lib/invoiceDocument";
+import { InvoiceDocumentAction } from "@/lib/InvoiceDocumentAction";
 
 // Supplier-side Invoice Details screen.
 // Uses the SAME endpoint as the retailer version: GET /api/invoices/{invoiceId}
@@ -110,9 +111,7 @@ export default function SupplierInvoiceDetails() {
   }
 
   const items = invoice.invoiceOrderItems ?? [];
-  const subtotal = invoice.totalPrice ?? 0;
-  const deliveryCharge = invoice.deliveryCharge ?? 0;
-  const grandTotal = subtotal + deliveryCharge;
+  const { subtotal, deliveryCharge, grandTotal } = invoiceAmounts(invoice);
 
   const orderDate = invoice.invoiceDate ? new Date(invoice.invoiceDate) : null;
   const formattedDate = orderDate
@@ -134,20 +133,6 @@ export default function SupplierInvoiceDetails() {
   // name carried over from the list screen, then a plain fallback.
   const displayRetailerName =
     (invoice as any).retailerBusinessName || retailerNameParam || "Retailer";
-
-  const handleShare = async () => {
-    try {
-      await Share.share({
-        message: `Invoice ${shortId} for ₹${grandTotal}`,
-      });
-    } catch (error) {
-      console.log(error);
-    }
-  };
-
-  const handleDownload = () => {
-    // PDF download action
-  };
 
   return (
     <View style={{ flex: 1, backgroundColor: "#F9FAFB" }}>
@@ -380,55 +365,7 @@ export default function SupplierInvoiceDetails() {
         </View>
 
         {/* Info note */}
-        <View style={{ flexDirection: "row", alignItems: "flex-start", marginTop: 16, paddingHorizontal: 4 }}>
-          <Feather name="info" size={14} color="#6B7280" style={{ marginRight: 6, marginTop: 2 }} />
-          <Text style={{ fontSize: 12, color: "#6B7280", flex: 1 }}>
-            You'll Be Able To Download And Share The Invoice Once The Order Has Been Delivered
-          </Text>
-        </View>
-
-        {/* Action buttons */}
-        <View style={{ flexDirection: "row", marginTop: 16 }}>
-          <TouchableOpacity
-            onPress={handleShare}
-            activeOpacity={0.5}
-            style={{
-              flex: 1,
-              flexDirection: "row",
-              backgroundColor: "#2E7D32",
-              borderColor: "#204724",
-              borderWidth: 0.2,
-              borderRadius: 8,
-              paddingVertical: 12,
-              alignItems: "center",
-              justifyContent: "center",
-              marginRight: 8,
-            }}
-          >
-            <Feather name="share-2" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />
-            <Text style={{ color: "#FFFFFF", fontWeight: "600", fontSize: 13 }}>Share Invoice</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={handleDownload}
-            activeOpacity={0.5}
-            style={{
-              flex: 1,
-              flexDirection: "row",
-              backgroundColor: "#2E7D32",
-              borderColor: "#204724",
-              borderWidth: 0.2,
-              borderRadius: 8,
-              paddingVertical: 12,
-              alignItems: "center",
-              justifyContent: "center",
-              marginLeft: 8,
-            }}
-          >
-            <Feather name="download" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />
-            <Text style={{ color: "#FFFFFF", fontWeight: "600", fontSize: 13 }}>Download PDF</Text>
-          </TouchableOpacity>
-        </View>
+        <InvoiceDocumentAction invoice={invoice} retailerName={displayRetailerName} />
       </ScrollView>
     </View>
   );

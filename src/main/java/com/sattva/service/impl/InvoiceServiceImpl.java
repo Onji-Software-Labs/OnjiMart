@@ -170,6 +170,7 @@ public class InvoiceServiceImpl implements InvoiceService {
     }
 
     @Override
+    @Transactional
     public List<InvoiceDTO> getInvoicesForRetailer(String retailerId) {
         List<Invoice> invoices = invoiceRepository.findByRetailer_Id(retailerId);
 

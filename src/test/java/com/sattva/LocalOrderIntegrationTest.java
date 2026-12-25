@@ -68,8 +68,8 @@ class LocalOrderIntegrationTest {
         em.flush();
 
         var product = products.createProduct(ProductDTO.builder()
-                .categoryId(category.getId()).name("Test Apples").price(12.5)
-                .stockQuantity(10).unitValue("unit").minOrderQuantity(1)
+                .categoryId(category.getId()).name("Test Apples").price(20.0)
+                .stockQuantity(12).unitValue("unit").minOrderQuantity(1)
                 .imageUrl("/local-test/" + suffix + ".png").build());
         products.mapProductsToSupplier(supplier.getId(), java.util.List.of(product.getProductId()));
         em.flush();
@@ -77,9 +77,9 @@ class LocalOrderIntegrationTest {
         assertTrue(products.getProductsBySupplier(supplier.getId()).stream()
                 .anyMatch(entry -> product.getProductId().equals(entry.getProductId())));
 
-        var cart = carts.addProductToCart(shop.getId(), supplier.getId(), product.getProductId(), 3);
+        var cart = carts.addProductToCart(shop.getId(), supplier.getId(), product.getProductId(), 10);
         assertEquals(1, cart.getItems().size());
-        assertEquals(3, cart.getItems().get(0).getQuantity());
+        assertEquals(10, cart.getItems().get(0).getQuantity());
         em.flush();
         em.clear();
         var request = new CreateOrderRequestDTO();
@@ -101,12 +101,23 @@ class LocalOrderIntegrationTest {
         em.flush(); em.clear();
         assertEquals(com.sattva.enums.ConnectionStatus.ACCEPTED, connections.getStatus(retailerId, supplierId).orElseThrow().getStatus());
         String orderId = place(request, retailerId);
-        assertEquals(7, products.getProductById(product.getProductId()).getStockQuantity());
-        var invoice = invoices.generateInvoice(supplier.getId(), orderId, 2.25);
-        assertEquals(39.75, invoice.getTotalPrice(), 0.001);
+        assertEquals(6, products.getProductById(product.getProductId()).getStockQuantity());
+        var invoice = invoices.generateInvoice(supplier.getId(), orderId, 30.0);
+        assertInvoiceAmounts(invoice);
         assertEquals("Test Apples", invoice.getInvoiceOrderItems().get(0).getProductName());
         assertEquals(invoice.getId(), invoices.generateInvoice(supplier.getId(), orderId, null).getId());
-        assertEquals(invoice.getId(), invoices.viewInvoice(invoice.getId(), retailer.getId()).getId());
+        em.flush();
+        em.clear();
+        assertInvoiceAmounts(invoices.viewInvoice(invoice.getId(), retailerId));
+        assertInvoiceAmounts(invoices.viewInvoice(invoice.getId(), supplierId));
+        var retailerInvoices = invoices.getInvoicesForRetailer(retailerId);
+        var supplierInvoices = invoices.getInvoicesForSupplier(supplierId);
+        assertEquals(1, retailerInvoices.size());
+        assertEquals(1, supplierInvoices.size());
+        assertEquals(invoice.getId(), retailerInvoices.get(0).getId());
+        assertEquals(invoice.getId(), supplierInvoices.get(0).getId());
+        assertInvoiceAmounts(retailerInvoices.get(0));
+        assertInvoiceAmounts(supplierInvoices.get(0));
         assertEquals(invoice.getId(), invoices.viewInvoice(invoice.getId(), supplier.getId()).getId());
 
         var secondCart = carts.addProductToCart(shop.getId(), supplier.getId(), product.getProductId(), 2);
@@ -114,7 +125,7 @@ class LocalOrderIntegrationTest {
         var ordered = orders.createOrderFromCart(request, retailer.getId());
         assertEquals(OrderStatus.CANCELLED, orders.cancelOrder(ordered.getId(), retailer.getId()).getStatus());
         assertEquals(OrderStatus.CANCELLED, orders.cancelOrder(ordered.getId(), retailer.getId()).getStatus());
-        assertEquals(7, products.getProductById(product.getProductId()).getStockQuantity());
+        assertEquals(6, products.getProductById(product.getProductId()).getStockQuantity());
         var creditRequest = CreditAccountDTO.builder().retailerId(retailer.getId()).supplierId(supplier.getId())
                 .status("ONGOING").totalOwed(9999.0).build();
         var pending = credits.createCreditAccount(creditRequest);
@@ -139,9 +150,15 @@ class LocalOrderIntegrationTest {
         em.clear();
         String supplierId = placed.getSupplierId();
         assertEquals(OrderStatus.NEW, orders.getOrdersBySupplierId(supplierId).get(0).getStatus());
+        var edit = new com.sattva.dto.EditOrderRequestDTO();
+        var line = new com.sattva.dto.EditOrderItemRequestDTO();
+        line.setItemId(placed.getItems().iterator().next().getId());
+        line.setFulfilledQuantity(6);
+        edit.setItems(java.util.List.of(line));
+        orders.editOrder(placed.getId(), edit, supplierId);
         var processing = orders.fulfillOrder(placed.getId(), supplierId);
         assertEquals(OrderStatus.PROCESSING, processing.getStatus());
-        assertEquals(3, processing.getItems().iterator().next().getFulfilledQuantity());
+        assertEquals(6, processing.getItems().iterator().next().getFulfilledQuantity());
         em.flush();
         em.clear();
         var delivered = orders.markDelivered(placed.getId(), supplierId);
@@ -152,6 +169,16 @@ class LocalOrderIntegrationTest {
         assertEquals(OrderStatus.COMPLETED, orders.getOrderById(placed.getId(), retailerId).getStatus());
         assertEquals(OrderStatus.COMPLETED, orders.getOrderById(placed.getId(), supplierId).getStatus());
         return placed.getId();
+    }
+
+    private void assertInvoiceAmounts(com.sattva.dto.InvoiceDTO invoice) {
+        assertEquals(150.0, invoice.getTotalPrice(), 0.001);
+        assertEquals(30.0, invoice.getDeliveryCharge(), 0.001);
+        assertEquals(1, invoice.getInvoiceOrderItems().size());
+        var line = invoice.getInvoiceOrderItems().get(0);
+        assertEquals(6, line.getQuantity());
+        assertEquals(20.0, line.getUnitPrice(), 0.001);
+        assertEquals(120.0, line.getTotalPrice(), 0.001);
     }
 
     private User account(UserType type, String name) {

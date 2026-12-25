@@ -352,7 +352,7 @@ function InvoiceCard({ item, index }: { item: any; index: number }) {
         <TouchableOpacity
           onPress={() =>
             router.push({
-              pathname: "/invoiceDetails",
+              pathname: "/(supplier)/(tabs)/invoiceDetails",
               // retailerName carries over whatever this card is showing (real
               // name or substitute) so the details screen matches exactly —
               // it doesn't have to redo the numbering logic on its own.
