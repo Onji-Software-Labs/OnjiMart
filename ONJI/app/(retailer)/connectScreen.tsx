@@ -419,26 +419,6 @@ onPress={() => {
               <View style={styles.titleRow}>
                 <Text style={styles.companyName}>{supplier?.name}</Text>
 
-                <View style={styles.rating}>
-                  <FontAwesome name="star" size={14} color="#2E7D32" />
-                  <Text style={{ color: "#2E7D32", marginLeft: 4 }}>
-                    4.5 (6)
-                  </Text>
-                </View>
-              </View>
-
-              <Text>{supplier?.ownerName}</Text>
-
-              <Text style={styles.textGray}>Category : {supplier?.category}</Text>
-
-              <View style={styles.row}>
-                <Entypo name="star" size={10} color="grey" />
-                <Text style={styles.textGray}> Verified user: 2 years</Text>
-              </View>
-
-              <View style={styles.row}>
-            <Ionicons name="checkmark-circle-outline" size={12} color="grey" />    
-            <Text style={styles.textGray}> GST: 03BOMPS0736L2ZM</Text>
               </View>
 
               <View style={styles.row}>
@@ -454,18 +434,7 @@ onPress={() => {
           {/* Delivery + Button */}
           <View style={styles.deliveryRow}>
             <View>
-              <Text style={styles.textGray}>Delivery: 2–3 days</Text>
-
-              <View style={styles.row}>
-                <MaterialCommunityIcons
-                  name="cube-outline"
-                  size={16}
-                  color="#6B7280"
-                />
-                <Text style={{ marginLeft: 4, color: "#6B7280" }}>
-                  12/04/25
-                </Text>
-              </View>
+              <Text style={styles.textGray}>{connectionStatus === "ACCEPTED" ? "Connected supplier" : "Connect to place orders"}</Text>
             </View>
 
           {!connectionStatus && !connectionError && <Text>Checking connection…</Text>}

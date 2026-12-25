@@ -7,7 +7,7 @@ export const getConnectionStatus = async (supplierId: string): Promise<Connectio
   const retailerId = await secureStorage.getItem('userId');
   if (!retailerId) throw new Error('Sign in to check connections.');
   const { data } = await axiosInstance.get('/api/connections/status', {params:{retailerId,supplierId}});
-  if (!data || data.status === 'CANCELLED') return 'NONE';
+  if (!data || data.status === 'NONE' || data.status === 'CANCELLED') return 'NONE';
   if (data.status === 'PENDING') return data.initiatedBy === 'SUPPLIER' ? 'RECEIVED_PENDING' : 'PENDING';
   if (data.status === 'ACCEPTED') return 'ACCEPTED';
   throw new Error('Unknown connection status.');
