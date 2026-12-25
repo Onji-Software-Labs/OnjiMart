@@ -3,8 +3,12 @@ import { secureStorage } from '@/lib/secureStorage';
 
 const PUBLIC_ROUTES = ['/api/auth/send-otp', '/api/auth/login'];
 
+const origin = typeof window === 'undefined' ? undefined : window.location.origin;
+const localBrowser = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+const apiBaseURL = localBrowser ? origin : process.env.EXPO_PUBLIC_API_URL || origin;
+
 const axiosInstance = axios.create({
-  baseURL: process.env.EXPO_PUBLIC_API_URL || 'http://35.207.226.72:5000',
+  baseURL: apiBaseURL,
   timeout: 15000, // ⛔ important for detecting hangs
   headers: {
     'Content-Type': 'application/json',
@@ -16,6 +20,7 @@ const axiosInstance = axios.create({
 // 🔥 REQUEST INTERCEPTOR
 // ===============================
 axiosInstance.interceptors.request.use(async config => {
+  if (!apiBaseURL) throw new Error("Set the OnjiMart API URL for this build.");
   const isPublic = PUBLIC_ROUTES.some(route => config.url?.includes(route));
   if (!isPublic && !config.headers.Authorization) {
     const token = await secureStorage.getItem('token') || await secureStorage.getItem('jwtToken');
