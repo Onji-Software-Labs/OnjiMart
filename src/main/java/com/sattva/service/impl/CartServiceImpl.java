@@ -101,6 +101,7 @@ public class CartServiceImpl implements CartService {
     }
 
     @Override
+    @Transactional
     public List<CartDTO> getCartByShop(String shopId) {
 
         List<Cart> carts = cartRepository.findByShop_Id(shopId);
@@ -184,6 +185,9 @@ public class CartServiceImpl implements CartService {
 
     private CartDTO convertToCartDTO(Cart cart) {
             CartDTO dto = modelMapper.map(cart, CartDTO.class);
+            dto.setShopId(cart.getShop().getId());
+            dto.setShopName(cart.getShop().getName());
+            dto.setShopAddress(com.sattva.util.ShopAddress.format(cart.getShop()));
 
             if (cart.getItems() != null && !cart.getItems().isEmpty()) {
                 List<CartItemDTO> items = cart.getItems()

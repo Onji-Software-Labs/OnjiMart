@@ -56,8 +56,8 @@ interface CartItem {
 }
 
 interface SupplierCart {
+  shopId: string;
   cartId: string;
-  supplierId: string;
   supplierName: string;
   ownerName: string;
   avatarUri: any;
@@ -236,7 +236,7 @@ const fetchCart = useCallback(async () => {
       const validItems = (cart.items ?? []).filter((i) => (i.quantity ?? 0) > 0);
       return {
         cartId: cart.id,
-        supplierId: cart.shopId,
+        shopId: cart.shopId,
         supplierName: "Supplier",
         ownerName: "",
         avatarUri: PLACEHOLDER_AVATAR,
@@ -406,21 +406,7 @@ const removeSupplier = async (cartId: string) => {
   console.log("[handleCheckout] navigating with:", item.cartId);
   router.push({
     pathname: "/(retailer)/checkout",
-    params: {
-      cart: JSON.stringify({
-        supplierId: item.supplierId,
-        supplierName: item.supplierName,
-        cartId: item.cartId,
-        items: item.items.map((it) => ({
-          productId: it.productId,
-          quantity: it.requestedQuantity,
-          name: it.productName,
-          price: it.unitPrice,
-          unit: it.unit ?? "kg",
-          imageUri: it.imageUri ?? null,
-        })),
-      }),
-    },
+    params: { shopId: item.shopId, cartId: item.cartId },
   });
   };
 
@@ -684,7 +670,7 @@ const removeSupplier = async (cartId: string) => {
           }}
         >
           <TouchableOpacity
-            onPress={() => router.push({ pathname: '/orderDetails', params: { orderId: item.id } })}
+            onPress={() => router.push({ pathname: '/(retailer)/orderDetails', params: { orderId: item.id } })}
             style={{
               flex: 1,
               backgroundColor: "#2E7D32",

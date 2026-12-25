@@ -200,13 +200,12 @@ export default function OrderDetailsScreen() {
           </Text>
         </View>
 
-        {/* Edit address / time slot */}
-        <TouchableOpacity style={styles.rowCard} activeOpacity={0.7}>
-          <Text style={styles.rowCardText} numberOfLines={1}>
-            {order.retailerAddress || 'Edit Address or Time slot'}
+        <View style={styles.rowCard}>
+          <Text style={styles.rowCardText}>
+            {[order.shopName, order.retailerAddress].filter(Boolean).join(" · ") || "No saved delivery address"}
           </Text>
           <Ionicons name="location-outline" size={20} color="#2E7D32" />
-        </TouchableOpacity>
+        </View>
 
         {/* Transaction info */}
         <View style={styles.infoRow}>

@@ -147,7 +147,7 @@ public class OrderServiceImpl implements OrderService {
         cartRepository.delete(cart);
 
         // Convert order to DTO and return it
-        return modelMapper.map(order, OrderDTO.class);
+        return convertToDTO(order);
     }
 
     @Override
@@ -248,13 +248,9 @@ public class OrderServiceImpl implements OrderService {
         //Retailer Address
         if (order.getShop() != null) {
 
-                String retailerAddress =
-                order.getShop().getStreet() + ", " +
-                order.getShop().getCity() + ", " +
-                order.getShop().getState() + " - " +
-                order.getShop().getPincode();
-
-                dto.setRetailerAddress(retailerAddress);
+            dto.setShopId(order.getShop().getId());
+            dto.setShopName(order.getShop().getName());
+            dto.setRetailerAddress(com.sattva.util.ShopAddress.format(order.getShop()));
         }
         //Total Order Items
         int totalOrderItems = order.getItems()

@@ -16,12 +16,13 @@ import { TextInput } from "react-native";
 import { nextDeliveryDays } from "@/lib/deliverySlots";
 import { submitOrder } from "@/lib/api/order";
 import axiosInstance from "@/lib/api/axiosConfig";
+import { localStorage } from "@/lib/localStorage";
 import { secureStorage } from "@/lib/secureStorage";
-import SuccessPopup from "@/components/retailer/SuccessPopup";
+import { getCartByShopId, type ICartDTO } from "@/lib/api/cart";
 
 const timeSlots = [
   { label: "Morning", time: "7 am – 12 pm", available: true },
-  { label: "Afternoon", time: "12 pm – 3 pm", available: false },
+  { label: "Afternoon", time: "12 pm – 3 pm", available: true },
   { label: "Evening", time: "3 pm – 6 pm", available: true },
 ];
 
@@ -32,24 +33,17 @@ function axiosInstanceError(err: unknown) {
 
 export default function CheckoutScreen() {
   const router = useRouter();
-const { cart } = useLocalSearchParams();
-const parsedCart = React.useMemo(() => {
-  try { return typeof cart === "string" ? JSON.parse(cart) : null; } catch { return null; }
-}, [cart]);
-
-// ✅ access cartId like this:
-const cartId = parsedCart?.cartId;
-const supplierId = parsedCart?.supplierId;
-const supplierName = parsedCart?.supplierName;
-// const items = parsedCart?.items;
-
+const { shopId, cartId } = useLocalSearchParams<{shopId?: string; cartId?: string}>();
+const [parsedCart, setCart] = useState<ICartDTO | null>(null);
+const [attempt, setAttempt] = useState(0);
+const drafts = React.useRef<Record<string, string>>({});
+const saved = React.useRef<Record<string, number>>({});
+const backToCart = () => router.replace("/(retailer)/(tabs)/cart");
 const [days] = useState(nextDeliveryDays);
 const [selectedDay, setSelectedDay] = useState(days[0].key);
 const [selectedTime, setSelectedTime] = useState(timeSlots[0].label);
 const [loading, setLoading] = useState(false);
-const [showSuccessPopup, setShowSuccessPopup] = useState(false);
-const [submittedOrderId, setSubmittedOrderId] = useState<string | number | null>(null);
-const [quantities, setQuantities] = useState<Record<string, number>>({});
+const [quantities, setQuantities] = useState<Record<string, string>>({});
 const pending = React.useRef(false);
 const [error, setError] = useState("");
 
@@ -61,9 +55,34 @@ const [error, setError] = useState("");
 const [ready, setReady] = useState(false);
 const [items, setItems] = useState<any[]>([]);
 React.useEffect(() => {
-  setItems(Array.isArray(parsedCart?.items) ? parsedCart.items : []);
-  setReady(true);
-}, [parsedCart]);
+  let active = true;
+  setReady(false);
+  setError("");
+  setCart(null);
+  async function loadCart() {
+    if (!shopId || !cartId) throw new Error("Open a cart before checking out.");
+    const carts = await getCartByShopId(shopId);
+    const matching = carts.find((entry) => entry.id === cartId && entry.shopId === shopId);
+    if (!matching) throw new Error("This cart is no longer available. Return to your cart to check.");
+    if (!active) return;
+    drafts.current = {};
+    saved.current = Object.fromEntries(matching.items.map((item) => [item.productId, item.quantity]));
+    setQuantities({});
+    let cached: Record<string, { image?: { uri?: string }; unit?: string }> = {};
+    try { cached = JSON.parse(await localStorage.getItem("cachedProducts") || "{}") ?? {}; } catch {}
+    if (!active) return;
+    setItems(matching.items.map((item) => ({
+      ...item, name: item.productName, imageUri: cached[item.productId]?.image?.uri, unit: cached[item.productId]?.unit,
+    })));
+    setCart(matching);
+  }
+  loadCart().catch((cause) => {
+    if (active) setError(axiosInstanceError(cause));
+  }).finally(() => {
+    if (active) setReady(true);
+  });
+  return () => { active = false; };
+}, [shopId, cartId, attempt]);
 
 const getAuthHeader = async () => {
   const tok =
@@ -94,8 +113,13 @@ const deleteItem = async (productId: string) => {
   }
 };
 
-  if (!ready) return <Text>Loading checkout…</Text>;
-  if (!cartId) return <Text>Open a cart before checking out.</Text>;
+  if (!ready || !parsedCart) return (
+    <SafeAreaView style={{ padding: 16 }}>
+      <Text accessibilityRole={error ? "alert" : undefined}>{error || "Loading checkout."}</Text>
+      {ready && shopId && cartId && <TouchableOpacity accessibilityRole="button" onPress={() => setAttempt((n) => n + 1)}><Text>Retry loading cart</Text></TouchableOpacity>}
+      {ready && <TouchableOpacity accessibilityRole="button" onPress={backToCart}><Text>Back to cart</Text></TouchableOpacity>}
+    </SafeAreaView>
+  );
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -113,13 +137,17 @@ const deleteItem = async (productId: string) => {
         <View style={styles.supplierRow}>
           <View style={styles.supplierAvatar} />
           <View>
-            <Text style={styles.supplierName}>{parsedCart.supplierName}</Text>
+            <Text style={styles.supplierName}>{parsedCart.shopName || "Delivery shop"}</Text>
+            <Text>{parsedCart.shopAddress || "No saved address for this shop"}</Text>
+            <TouchableOpacity accessibilityRole="button" onPress={backToCart} disabled={loading}>
+              <Text style={styles.changeStoreLink}>Back to cart</Text>
+            </TouchableOpacity>
 
           </View>
         </View>
 
         {/* ── SCHEDULE DELIVERY ──────────────────────────────── */}
-        <Text style={styles.subtitle}>Schedule delivery</Text>
+        <Text style={styles.subtitle}>Requested delivery</Text>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           {days.map((item) => (
@@ -211,12 +239,12 @@ const deleteItem = async (productId: string) => {
 
 {items.map((item: any, index: number) => {
   const productId = item.productId ?? item.itemId;
-  const qty = Number(quantities[productId] ?? item.quantity ?? 0);
-  const totalPrice = (qty * (item.price ?? 0)).toFixed(2);
+  const qty = quantities[productId] ?? String(item.quantity);
+  const totalPrice = (Number(qty) * (item.price ?? 0)).toFixed(2);
 
   return (
     <View
-      key={`${parsedCart.supplierId}-${productId}-${index}`}
+      key={item.id}
       style={styles.cartItemRow}
     >
       {/* IMAGE — same URL-based image for every product, with a clean fallback */}
@@ -246,15 +274,12 @@ const deleteItem = async (productId: string) => {
             keyboardType="numeric"
             editable={!loading}
             selectTextOnFocus
-            onChangeText={(val) => {
-              const n = parseInt(val.replace(/[^0-9]/g, ""), 10);
-              if (!Number.isSafeInteger(n) || n < 0 || pending.current) return;
-
-              if (n === 0) {
-                void deleteItem(productId);
-              } else {
-                setQuantities((prev) => ({ ...prev, [productId]: n }));
-              }
+            accessibilityLabel={"Quantity for " + item.productName}
+            onChangeText={(value) => {
+              if (pending.current) return;
+              const digits = value.replace(/[^0-9]/g, "");
+              drafts.current[productId] = digits;
+              setQuantities((previous) => ({ ...previous, [productId]: digits }));
             }}
           />
           <Text style={styles.customKgText}>{item.unit ?? "kg"}</Text>
@@ -277,6 +302,7 @@ const deleteItem = async (productId: string) => {
         {!!error && <Text accessibilityRole="alert">{error}</Text>}
 
         <TouchableOpacity
+          accessibilityRole="button"
           style={styles.placeOrderBtn}
           disabled={loading || !items.length}
           onPress={async () => {
@@ -286,20 +312,25 @@ const deleteItem = async (productId: string) => {
             try {
               setLoading(true);
               const headers = await getAuthHeader();
-              const updates = items.map(async item => {
-                const productId = item.productId ?? item.itemId;
-                const quantity = quantities[productId];
-                if (quantity > 0 && Number(item.quantity) !== quantity) {
-                  await axiosInstance.put('/api/carts/' + cartId + '/update', null, {params:{productId,quantity},headers});
+              const changes = items.map((item) => ({
+                productId: item.productId,
+                quantity: Number(drafts.current[item.productId] ?? item.quantity),
+              }));
+              if (changes.some(({quantity}) => !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 2147483647)) {
+                throw new Error("Enter a valid quantity for each item, or remove the item.");
+              }
+              try {
+                for (const {productId, quantity} of changes) {
+                  if (saved.current[productId] === quantity) continue;
+                  delete saved.current[productId];
+                  await axiosInstance.put("/api/carts/" + cartId + "/update", null, {params:{productId,quantity},headers});
+                  saved.current[productId] = quantity;
                 }
-              });
-              const results = await Promise.allSettled(updates);
-              if (results.some(result => result.status === "rejected")) throw new Error("Cart changes could not be saved. Try again.");
-              await submitOrder(cartId, selectedDay, selectedTime);
-              router.replace({
-                pathname: "/(retailer)/(tabs)/cart",
-                params: { success: "true", tab: "orders" },   // ✅ ajout de tab: "orders"
-              });
+              } catch {
+                throw new Error("Cart changes could not be saved. Your order was not placed. Try again.");
+              }
+              const order = await submitOrder(parsedCart.id, selectedDay, selectedTime);
+              router.replace({ pathname: "/(retailer)/orderDetails", params: { orderId: String(order.id) } });
             } catch (err) {
               setError(axiosInstanceError(err));
             } finally {
@@ -313,25 +344,6 @@ const deleteItem = async (productId: string) => {
           </Text>
         </TouchableOpacity>
       </View>
-      <SuccessPopup
-        visible={showSuccessPopup}
-        supplierName={supplierName || "Supplier"}
-        onViewOrderDetail={() => {
-          setShowSuccessPopup(false);
-          if (submittedOrderId) {
-            router.replace({
-              pathname: "/(retailer)/orderDetails",
-              params: { orderId: String(submittedOrderId) },
-            });
-            return;
-          }
-          router.replace("/(retailer)/(tabs)/cart");
-        }}
-        onCheckNotifications={() => {
-          setShowSuccessPopup(false);
-          router.replace("/(retailer)/notifications");
-        }}
-      />
     </SafeAreaView>
   );
 }

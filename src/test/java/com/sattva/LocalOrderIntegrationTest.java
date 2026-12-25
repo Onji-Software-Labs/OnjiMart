@@ -59,7 +59,16 @@ class LocalOrderIntegrationTest {
         em.persist(supplier);
         var shop = new Shop();
         shop.setRetailer(retailer);
-        shop.setName("Local test shop");
+        shop.setName("Shop B");
+        shop.setStreet("22 South Road");
+        shop.setCity("Udupi");
+        var shopA = new Shop();
+        shopA.setRetailer(retailer);
+        shopA.setName("Shop A");
+        shopA.setStreet("11 North Road");
+        shopA.setCity("Udupi");
+        shopA.setActive(true);
+        em.persist(shopA);
         shop.setActive(true);
         em.persist(shop);
         var category = new Category();
@@ -77,9 +86,13 @@ class LocalOrderIntegrationTest {
         assertTrue(products.getProductsBySupplier(supplier.getId()).stream()
                 .anyMatch(entry -> product.getProductId().equals(entry.getProductId())));
 
-        var cart = carts.addProductToCart(shop.getId(), supplier.getId(), product.getProductId(), 10);
+        var cart = carts.addProductToCart(shop.getId(), supplier.getId(), product.getProductId(), 2);
         assertEquals(1, cart.getItems().size());
-        assertEquals(10, cart.getItems().get(0).getQuantity());
+        assertEquals(2, cart.getItems().get(0).getQuantity());
+        var otherCart = carts.addProductToCart(shopA.getId(), supplier.getId(), product.getProductId(), 3);
+        assertNotEquals(cart.getId(), otherCart.getId());
+        assertEquals("22 South Road, Udupi", carts.getCartByShop(shop.getId()).get(0).getShopAddress());
+        carts.updateProductQuantity(cart.getId(), product.getProductId(), 7);
         em.flush();
         em.clear();
         var request = new CreateOrderRequestDTO();
@@ -146,10 +159,18 @@ class LocalOrderIntegrationTest {
         var placed = orders.createOrderFromCart(request, retailerId);
         assertEquals(OrderStatus.NEW, placed.getStatus());
         assertEquals(request.getDeliveryDate(), placed.getDeliveryDate());
+        assertEquals("Shop B", placed.getShopName());
+        assertEquals("22 South Road, Udupi", placed.getRetailerAddress());
+        assertEquals(7, placed.getItems().iterator().next().getRequestedQuantity());
         em.flush();
         em.clear();
         String supplierId = placed.getSupplierId();
-        assertEquals(OrderStatus.NEW, orders.getOrdersBySupplierId(supplierId).get(0).getStatus());
+        var supplierView = orders.getOrdersBySupplierId(supplierId).get(0);
+        assertEquals(OrderStatus.NEW, supplierView.getStatus());
+        assertEquals("Shop B", supplierView.getShopName());
+        assertEquals("22 South Road, Udupi", supplierView.getRetailerAddress());
+        assertEquals(7, supplierView.getItems().iterator().next().getRequestedQuantity());
+        assertEquals(7, orders.getOrderById(placed.getId(), retailerId).getItems().iterator().next().getRequestedQuantity());
         var edit = new com.sattva.dto.EditOrderRequestDTO();
         var line = new com.sattva.dto.EditOrderItemRequestDTO();
         line.setItemId(placed.getItems().iterator().next().getId());

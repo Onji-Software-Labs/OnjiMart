@@ -28,3 +28,10 @@ Run the frontend TypeScript check and Expo web export. Run the backend OtpChalle
 - The persisted invoice total already includes delivery. For 10 requested at INR 20, six fulfilled and INR 30 delivery, both roles must see INR 120 subtotal, INR 30 delivery and INR 150 total. Local MySQL verifies issue, retry, detail and both role lists; invoicing does not deduct stock or collect payment.
 - From either role's invoice details, Chrome can open the invoice print view and save it as PDF; local browser fixtures checked both screens and generated PDF files. On Android/iOS the action generates a file for the system share sheet; verify this on actual devices before release. The document is not a tax-compliance sign-off.
 - Run the shared invoice document regression with Node 24: node --test ONJI/scripts/invoice-document.test.mjs
+
+
+## Checkout acceptance
+
+- Verify two shops under one retailer: checkout reads the cart for the shop it was opened from, not the last shop selected in app storage. Cart routes check shop ownership before returning addresses or applying edits.
+- A quantity edit must be saved before order submission. A failed save leaves checkout open with a retry message; it does not submit the order. The resulting retailer and supplier order views display the order shop.
+- Delivery dates and times are requests, not verified supplier availability. The address is read from the order's linked shop; a historical address snapshot and an in-checkout shop switch are not included.

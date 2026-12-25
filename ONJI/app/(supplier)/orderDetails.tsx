@@ -713,7 +713,7 @@ console.log("Calculated Total:", totalOrderItems);
                     fontSize: 16,
                 }}
                 >
-                {order?.retailerAddress ?? "-"}
+                {[order?.shopName, order?.retailerAddress].filter(Boolean).join(" · ") || "No saved delivery address"}
                 </Text>
             </View>
 
