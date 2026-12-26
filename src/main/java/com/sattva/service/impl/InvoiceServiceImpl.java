@@ -2,7 +2,13 @@ package com.sattva.service.impl;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.UUID;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.Objects;
+import com.sattva.enums.OrderStatus;
+import com.sattva.exception.ConflictException;
+import com.sattva.exception.ForbiddenException;
+import com.sattva.exception.InvalidInputException;
 import java.util.stream.Collectors;
 
 import com.sattva.dto.NotificationsDTO;
@@ -45,27 +51,40 @@ public class InvoiceServiceImpl implements InvoiceService {
     public InvoiceDTO generateInvoice(String supplierId, String orderId, Double deliveryCharge) {
 
         // Fetch order
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found with ID: " + orderId));
 
-        // Create invoice
+        if (!Objects.equals(order.getSupplier().getId(), supplierId)) {
+            throw new ForbiddenException("Only the assigned supplier can issue an invoice.");
+        }
+        if (order.getStatus() != OrderStatus.COMPLETED) {
+            throw new ConflictException("Mark the order delivered before issuing its invoice.");
+        }
+        var existing = invoiceRepository.findForOrder(orderId);
+        if (!existing.isEmpty()) return toDTO(existing.get(0));
+        if (deliveryCharge != null && (!Double.isFinite(deliveryCharge) || deliveryCharge < 0)) {
+            throw new InvalidInputException("Delivery charge must be non-negative.");
+        }
+
         Invoice invoice = new Invoice();
-        invoice.setId(UUID.randomUUID().toString());
         invoice.setSupplier(order.getSupplier()); // ✅ use order
         invoice.setRetailer(order.getRetailer());
         invoice.setShop(order.getShop());
         invoice.setInvoiceDate(LocalDateTime.now());
-        invoice.setSupplierBusinessName(order.getSupplier().getBusinesses().get(0).getName());
+        String supplierName = order.getSupplier().getBusinesses().stream().findFirst()
+                .map(business -> business.getName()).orElse("Supplier");
+        invoice.setSupplierBusinessName(supplierName);
 
         // Create invoice items (ONLY fulfilled items)
         List<InvoiceOrderItem> invoiceOrderItems = order.getItems().stream()
-                .filter(OrderItem::isFulfilled)
+                .filter(item -> item.isFulfilled() && item.getFulfilledQuantity() > 0)
                 .map(orderItem -> {
                     InvoiceOrderItem item = new InvoiceOrderItem();
                     item.setOrderItem(orderItem);
                     item.setUnitPrice(orderItem.getUnitPrice());
                     item.setQuantity(orderItem.getFulfilledQuantity());
-                    item.setTotalPrice(orderItem.getUnitPrice() * orderItem.getFulfilledQuantity());
+                    item.setTotalPrice(money(BigDecimal.valueOf(orderItem.getUnitPrice())
+                            .multiply(BigDecimal.valueOf(orderItem.getFulfilledQuantity()))));
                     item.setInvoice(invoice);
                     return item;
                 })
@@ -73,28 +92,26 @@ public class InvoiceServiceImpl implements InvoiceService {
 
         // Edge case: no fulfilled items
         if (invoiceOrderItems.isEmpty()) {
-            throw new IllegalStateException("No fulfilled items found for this order");
+            throw new ConflictException("There are no fulfilled items to invoice.");
         }
 
-        // Calculate total
-        double total = invoiceOrderItems.stream()
-                .mapToDouble(InvoiceOrderItem::getTotalPrice)
-                .sum();
-
-        // Add delivery charge if present
+        BigDecimal total = invoiceOrderItems.stream()
+                .map(line -> BigDecimal.valueOf(line.getTotalPrice()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
         if (deliveryCharge != null) {
-            invoice.setDeliveryCharge(deliveryCharge);
-            total += deliveryCharge;
+            double roundedCharge = money(BigDecimal.valueOf(deliveryCharge));
+            invoice.setDeliveryCharge(roundedCharge);
+            total = total.add(BigDecimal.valueOf(roundedCharge));
         }
 
         // Set final values
         invoice.setInvoiceOrderItems(invoiceOrderItems);
-        invoice.setGrandTotal(total);
+        invoice.setGrandTotal(money(total));
         invoice.setStatus(InvoiceStatus.GENERATED);
         invoice.setModifiedUserId(SecurityUtil.getCurrentUserId());
 
         // Save
-        invoiceRepository.save(invoice);
+        invoiceRepository.saveAndFlush(invoice);
 
         NotificationsDTO notificationData = NotificationsDTO.builder()
                 .retailerId(order.getRetailer().getId())
@@ -102,50 +119,75 @@ public class InvoiceServiceImpl implements InvoiceService {
                 .orderId(order.getId())
                 .invoiceId(invoice.getId())
                 .status(order.getStatus())
-                .notificationText("Your order has been approved by " + order.getSupplier().getBusinesses().get(0).getName())
+                .notificationText("Your invoice is available from " + supplierName)
                 .createdAt(LocalDateTime.now())
                 .build();
 
         notificationsService.createNotifications(notificationData);
 
+        return toDTO(invoice);
+    }
+
+    private InvoiceDTO toDTO(Invoice invoice) {
         InvoiceDTO dto = modelMapper.map(invoice, InvoiceDTO.class);
-        dto.setTotalPrice(invoice.getGrandTotal()); // ✅ fix mapping
-
-            for (int i = 0; i < dto.getInvoiceOrderItems().size(); i++) {
-            InvoiceOrderItem invoiceItem = invoiceOrderItems.get(i);
-            OrderItem orderItem = invoiceItem.getOrderItem();
-
-            if (orderItem != null && orderItem.getProduct() != null) {
-                dto.getInvoiceOrderItems().get(i)
-                    .setProductId(orderItem.getProduct().getProductId()); // ⚠️ change if needed
-                dto.getInvoiceOrderItems().get(i)
-                    .setProductName(orderItem.getProduct().getName());
+        dto.setTotalPrice(invoice.getGrandTotal());
+        var items = invoice.getInvoiceOrderItems();
+        if (items != null && dto.getInvoiceOrderItems() != null) {
+            for (int i = 0; i < items.size(); i++) {
+                var product = items.get(i).getOrderItem().getProduct();
+                if (product != null) {
+                    dto.getInvoiceOrderItems().get(i).setProductId(product.getProductId());
+                    dto.getInvoiceOrderItems().get(i).setProductName(product.getName());
+                }
             }
         }
         return dto;
     }
 
+    private static double money(BigDecimal amount) {
+        return amount.setScale(2, RoundingMode.HALF_UP).doubleValue();
+    }
+
     @Override
+    @Transactional
     public List<InvoiceDTO> getInvoicesForSupplier(String supplierId) {
         List<Invoice> invoices = invoiceRepository.findBySupplier_Id(supplierId);
         return invoices.stream()
-                .map(invoice -> modelMapper.map(invoice, InvoiceDTO.class))
+                .map(this::toDTO)
                 .collect(Collectors.toList());
     }
 
     @Override
-    public InvoiceDTO viewInvoice(String invoiceId) {
+    @Transactional
+    public InvoiceDTO viewInvoice(String invoiceId, String actorId) {
         Invoice invoice = invoiceRepository.findById(invoiceId)
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice not found with ID: " + invoiceId));
-        return modelMapper.map(invoice, InvoiceDTO.class);
+        if (actorId == null || !(actorId.equals(invoice.getSupplier().getId())
+                || actorId.equals(invoice.getRetailer().getId()))) {
+            throw new ForbiddenException("You can only view your own invoices.");
+        }
+        return toDTO(invoice);
     }
 
     @Override
+    @Transactional
+    public java.util.Optional<InvoiceDTO> findInvoiceForOrder(String orderId, String actorId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
+        if (actorId == null || !(actorId.equals(order.getRetailer().getId())
+                || actorId.equals(order.getSupplier().getId()))) {
+            throw new ForbiddenException("You can only view invoices for your own orders.");
+        }
+        return invoiceRepository.findForOrder(orderId).stream().findFirst().map(this::toDTO);
+    }
+
+    @Override
+    @Transactional
     public List<InvoiceDTO> getInvoicesForRetailer(String retailerId) {
         List<Invoice> invoices = invoiceRepository.findByRetailer_Id(retailerId);
 
         return invoices.stream()
-                .map(invoice -> modelMapper.map(invoice, InvoiceDTO.class))
+                .map(this::toDTO)
                 .collect(Collectors.toList());
     }
 }

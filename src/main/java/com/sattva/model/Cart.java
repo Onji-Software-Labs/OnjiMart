@@ -1,6 +1,7 @@
 package com.sattva.model;
 
 import java.util.Set;
+import java.util.HashSet;
 
 import org.hibernate.annotations.UuidGenerator;
 
@@ -33,5 +34,5 @@ public class Cart {
     private Supplier supplier;
 
     @OneToMany(mappedBy = "cart", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
-    private Set<CartItem> items; // Cart items
+    private Set<CartItem> items = new HashSet<>(); // Cart items
 }

@@ -10,6 +10,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, Feather } from "@expo/vector-icons";
 import { TextInput } from "react-native";
+import { nextDeliveryDays } from "@/lib/deliverySlots";
 import { submitOrder } from "@/lib/api/order"; 
 
 export default function CheckoutScreen() {
@@ -19,18 +20,10 @@ export default function CheckoutScreen() {
   
   const parsedCart = cart ? JSON.parse(cart as string) : null;
 
-  const [selectedDay, setSelectedDay] = useState("Thu");
+  const [days] = useState(nextDeliveryDays);
+  const [selectedDay, setSelectedDay] = useState(days[0].key);
   const [selectedTime, setSelectedTime] = useState("Morning");
 
-  const days = [
-  { day: "Sun", date: "Mar 24", available: true },
-  { day: "Mon", date: "Mar 25", available: true },
-  { day: "Tue", date: "Mar 26", available: true },
-  { day: "Wed", date: "Mar 25", available: false },
-  { day: "Thu", date: "Mar 27", available: true },
-  { day: "Fri", date: "Mar 28", available: true },
-  { day: "Sat", date: "Mar 29", available: false },
-];
 
 const [loading, setLoading] = useState(false);
 
@@ -84,9 +77,9 @@ const timeSlots = [
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
   {days.map((item) => (
     <TouchableOpacity
-      key={item.day}
+      key={item.key}
       disabled={!item.available}
-      onPress={() => setSelectedDay(item.day)}
+      onPress={() => setSelectedDay(item.key)}
       style={{
         alignItems: "center",
         paddingVertical: 10,
@@ -95,15 +88,15 @@ const timeSlots = [
         borderRadius: 14,
         borderWidth: 1,
         borderColor:
-          selectedDay === item.day ? "#2E7D32" : "#E5E7EB",
+          selectedDay === item.key ? "#2E7D32" : "#E5E7EB",
         backgroundColor:
-          selectedDay === item.day ? "#F3F4F6" : "#F3F4F6",
+          selectedDay === item.key ? "#F3F4F6" : "#F3F4F6",
         opacity: item.available ? 1 : 0.5,
         minWidth: 70,
       }}
     >
       {/* DOT */}
-      {selectedDay === item.day && (
+      {selectedDay === item.key && (
         <View
           style={{
             width: 6,
@@ -120,7 +113,7 @@ const timeSlots = [
         style={{
           fontSize: 12,
           fontWeight: "600",
-          color: selectedDay === item.day ? "#2E7D32" : "#111",
+          color: selectedDay === item.key ? "#2E7D32" : "#111",
         }}
       >
         {item.day}
@@ -130,7 +123,7 @@ const timeSlots = [
       <Text
         style={{
           fontSize: 11,
-          color: selectedDay === item.day ? "#2E7D32" : "#666",
+          color: selectedDay === item.key ? "#2E7D32" : "#666",
           marginTop: 2,
         }}
       >
@@ -433,7 +426,9 @@ const timeSlots = [
         <TouchableOpacity
           onPress={async () => {
   try {
-    const order = await submitOrder(parsedCart.supplierId);
+    if (!parsedCart.cartId || loading) return;
+    setLoading(true);
+    const order = await submitOrder(parsedCart.cartId, selectedDay, selectedTime);
 
     // Inside your checkout.tsx button onPress:
               console.log("Order success:", order);
@@ -444,6 +439,8 @@ const timeSlots = [
   } catch (err) {
     console.log(err);
     alert("Order failed. Try again.");
+  } finally {
+    setLoading(false);
   }
 }}
           style={{

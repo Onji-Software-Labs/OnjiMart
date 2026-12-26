@@ -66,7 +66,7 @@ const handlePress = () => {
         businessId: supplier.businessId,
       },
     });
-  } else if (connectionStatus === 'PENDING' || connectionStatus === 'RECEIVED_PENDING') {
+  } else if (connectionStatus === 'PENDING' || connectionStatus === 'RECEIVED_PENDING' || connectionStatus === 'UNKNOWN') {
     // ✅ cancel or accept directly
     onConnect(supplier.id);
   }
@@ -208,7 +208,7 @@ const handlePress = () => {
         ? 'Accept'
         : connectionStatus === 'ACCEPTED'
         ? 'Order'
-        : 'Connect'}
+        : connectionStatus === 'UNKNOWN' ? 'Check status' : 'Connect'}
     </Text>
 
     {connectionStatus === 'PENDING' ? (

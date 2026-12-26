@@ -1,17 +1,16 @@
+import WorkspaceLaunchpad from '@/components/ui/WorkspaceLaunchpad';
+import { OnjiTheme as theme } from '@/constants/OnjiTheme';
 // Home tab
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  ScrollView, Image, TextInput, ImageBackground,
-  useWindowDimensions,
+  ScrollView, TextInput,
   Platform,
   Alert,
   Modal,
   ActivityIndicator,
-  StatusBar as RNStatusBar
 } from "react-native";
 import { useRouter } from "expo-router";
-import { Feather, Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useFocusEffect } from "expo-router";
 import { secureStorage } from '@/lib/secureStorage';
@@ -39,9 +38,7 @@ const isSearchPayloadValid = (
 
 export default function RetailerHomeScreen() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   
-  const { width } = useWindowDimensions();
   const isWeb = Platform.OS === 'web';
 
   const [notificationCount, setNotificationCount] = useState(0);
@@ -236,92 +233,34 @@ const handleSelectShop = async (shop: Shop) => {
     }
   };
 
-    // dynamic measurements
   const horizontalPadding = 16;
-  const availableWidth = width - horizontalPadding * 2;
-  const tileSize = Math.min((availableWidth - 24) / 4, 60);
-  
-    // Navigation
-    const handleTilePress = (tileLabel: string) => {
-      try {
-        switch (tileLabel) {
-          case 'My Suppliers':
-            router.push('/supplier');
-            break;
-          case 'Credit':
-            router.push('/invoice');
-            break;
-          case 'Orders':
-            router.push('/cart');
-            break;
-          case 'Saved Items':
-            break;
-          default:
-            console.log(`Navigation not implemented for: ${tileLabel}`);
-            break;
-        }
-      } catch (error) {
-        console.error('Navigation error:', error);
-        Alert.alert('Navigation Error', 'Unable to navigate to the requested screen.');
-      }
-    };
-  
+
   return (
     <View style={styles.container}>
-    <SafeAreaView style={{ flex: 1, backgroundColor: 'white' }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: theme.paper }} edges={['top']}>
     
       <ScrollView 
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 100 }} 
+        contentContainerStyle={{ paddingBottom: 27 }}
       >
 
  {/* HEADER */}
 <View
   style={{
     paddingHorizontal: horizontalPadding,
-    paddingTop: Platform.OS === 'android'
-      ? (RNStatusBar.currentHeight ?? 24) + 8
-      : isWeb ? 20 : 12,
+    paddingTop: 10,
     paddingBottom: 8,
     backgroundColor: '#FFFFFF',
     zIndex: 10,
     position: 'relative',
   }}>
 
-  {/* Decorative Image */}
-  <View
-    pointerEvents="none"
-    style={{
-      position: 'absolute',
-      top: -10,
-      right: 0,
-      width: 180,
-      height: 180,
-      opacity: 0.6,
-      zIndex: 1
-    }}>
-    <Image
-      source={require('../../../assets/images/topimg.png')}
-      style={{ width: '100%', height: '100%', resizeMode: 'contain' }}
-    />
-  </View>
-
   {/* Shop & Icons */}
   <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', zIndex: 2 }}>
 <View style={{ flex: 1 }}>
-  <View style={{
-    alignSelf: 'flex-start',
-    backgroundColor: '#E8F5E9',
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    marginBottom: 4,
-  }}>
-    <Text style={{ fontSize: 11, fontWeight: '600', color: '#2E7D32' }}>
-      {shops.length === 0 ? 'Store' : (currentShop?.name ?? 'Store 1')}
-
-    </Text>
-  </View>
+  <Text style={{fontSize: 11, fontWeight: '800', letterSpacing: 1, color: theme.secondaryText}}>
+    DELIVER TO
+  </Text>
 
   <TouchableOpacity
     onPress={() => shops.length > 0 && setIsShopModalVisible(!isShopModalVisible)}
@@ -332,12 +271,13 @@ const handleSelectShop = async (shop: Shop) => {
       marginBottom: 4
     }}>
     <Text style={{
-      fontSize: isWeb ? 17 : 17,
+      fontSize: 19,
+      flexShrink: 1,
       fontWeight: '700',
       color: '#1F2937',
       marginRight: 9
     }}>
-      {shops.length === 0 ? 'No shop' : (currentShop?.name ?? 'Select a shop')}
+      {shops.length === 0 ? 'No shop selected' : (currentShop?.name ?? 'Select a shop')}
     </Text>
     {shops.length > 0 && (
       <Ionicons
@@ -414,10 +354,12 @@ const handleSelectShop = async (shop: Shop) => {
     {/* Icons */}
     <View style={{ flexDirection: 'row', marginLeft: 12, zIndex: 20, elevation: 10 }}>
       <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Notifications"
         onPress={() => router.push('/(retailer)/notifications' as any)}
         style={{
-          width: isWeb ? 44 : 40,
-          height: isWeb ? 44 : 40,
+          width: 44,
+          height: 44,
           borderRadius: isWeb ? 22 : 20,
           backgroundColor: notificationCount > 0 ? '#E8F5E9' : '#F3F4F6',
           borderWidth: 1.5,
@@ -450,8 +392,8 @@ const handleSelectShop = async (shop: Shop) => {
       <TouchableOpacity
         onPress={() => router.push('/(retailer)/profile' as any)}
         style={{
-          width: isWeb ? 44 : 40,
-          height: isWeb ? 44 : 40,
+          width: 44,
+          height: 44,
           borderRadius: isWeb ? 22 : 20,
           backgroundColor: '#E8F5E9',
           borderWidth: 1.5,
@@ -470,8 +412,9 @@ const handleSelectShop = async (shop: Shop) => {
           <View style={styles.searchBar}>
             <Ionicons name="search-outline" size={18} color="#999" />
             <TextInput
-              placeholder='Search "Random kaka"'
-              placeholderTextColor="#999"
+              placeholder="Search products or suppliers"
+              accessibilityLabel="Search products or suppliers"
+              placeholderTextColor={theme.secondaryText}
               style={styles.searchInput}
               value={searchText}
               onChangeText={setSearchText}
@@ -506,7 +449,7 @@ const handleSelectShop = async (shop: Shop) => {
               </View>
             </View>
           )}
-          {isSearchFocused && searchText.trim().length > 0 && (
+          {isSearchFocused && searchText.trim().length > 0 && suggestions.length > 0 && (
             <View style={styles.suggestionList}>
               {suggestions.map((item) => (
                 <TouchableOpacity
@@ -531,171 +474,14 @@ const handleSelectShop = async (shop: Shop) => {
           )}
         </View>
 
-        {/* Banner */}
-        <ImageBackground
-          source={require("../../../assets/images/homebg.jpg")}
-          style={styles.bannerSection}
-          resizeMode="cover"
-        >
-          <View style={styles.bannerTitleRow}>
-            <Text style={styles.bannerTitle}>Welcome to your Vendor Hub</Text>
-            <Text style={{ fontSize: 20 }}>🧍</Text>
-          </View>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 8 }}
-          >
-            <View style={styles.bannerCardSmall}>
-              <Image source={require("../../../assets/images/farms.jpg")} style={styles.bannerImage} resizeMode="cover" />
-              <View style={styles.bannerOverlaySmall}>
-                <Text style={styles.bannerCardLabel}>local farms</Text>
-              </View>
-            </View>
-            <View style={styles.bannerCardMain}>
-              <Image source={require("../../../assets/images/vegi.jpg")} style={styles.bannerImage} resizeMode="cover" />
-              <View style={styles.bannerOverlayMain}>
-                <Text style={styles.bannerHeading}>Fresh from Farm to You</Text>
-                <Text style={styles.bannerSubtext}>Sourced daily from trusted local farms</Text>
-              </View>
-            </View>
-            <View style={styles.bannerCardSmall}>
-              <Image source={require("../../../assets/images/apple.jpg")} style={styles.bannerImage} resizeMode="cover" />
-              <View style={styles.bannerOverlaySmall}>
-                <Text style={styles.bannerCardLabel}>Fresh fr...</Text>
-                <Text style={styles.bannerCardSubLabel}>Sourced...</Text>
-              </View>
-            </View>
-          </ScrollView>
-          <TouchableOpacity style={styles.shopButton}>
-            <Text style={styles.shopButtonText}>Shop for fresh produce</Text>
-          </TouchableOpacity>
-          <View style={styles.dotsRow}>
-            <View style={[styles.dot, { backgroundColor: "#888", width: 6, height: 6, borderRadius: 3 }]} />
-            <View style={[styles.dot, { backgroundColor: "#1A1A1A" }]} />
-            <View style={[styles.dot, { backgroundColor: "#888", width: 6, height: 6, borderRadius: 3 }]} />
-          </View>
-        </ImageBackground>
-
-        {/* MANAGE STORE SECTION */}
-        <View style={{ paddingHorizontal: horizontalPadding, marginBottom: 24 }}>
-          <Text style={{
-            fontSize: isWeb ? 20 : 18,
-            fontWeight: '600',
-            color: '#1F2937',
-            marginBottom: 16
-          }}>
-            Manage your store
-          </Text>
-          <View style={{
-            flexDirection: 'row',
-            justifyContent: 'space-between'
-          }}>
-            {[
-              {
-                label: 'My Suppliers',
-                value: '20',
-                bg: '#DCFCE7',
-                icon: <MaterialCommunityIcons name="account-group" size={isWeb ? 22 : 20} color="#10B981" />
-              },
-              {
-                label: 'Orders',
-                value: '4 active orders',
-                bg: '#E9D5FF',
-                icon: <Feather name="shopping-bag" size={isWeb ? 22 : 20} color="#7C3AED" />
-              },
-              {
-                label: 'Credit',
-                value: '3 active credits',
-                bg: '#FEF3C7',
-                icon: <MaterialCommunityIcons name="credit-card-outline" size={isWeb ? 22 : 20} color="#CA8A04" />
-              },
-              {
-                label: 'Saved Items',
-                value: '',
-                bg: '#FECACA',
-                icon: <MaterialCommunityIcons name="fruit-grapes" size={isWeb ? 22 : 20} color="#E11D48" />
-              },
-            ].map((tile, index) => (
-              <View key={index} style={{ alignItems: 'center', flex: 1 }}>
-                <TouchableOpacity
-                  style={{
-                    width: tileSize,
-                    height: tileSize,
-                    borderRadius: 16,
-                    backgroundColor: tile.bg,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    marginBottom: 8,
-                    shadowColor: '#000',
-                    shadowOffset: { width: 0, height: 2 },
-                    shadowOpacity: 0.1,
-                    shadowRadius: 4,
-                    elevation: 3
-                  }}
-                  activeOpacity={0.7}
-                  onPress={() => handleTilePress(tile.label)}>
-                  {tile.icon}
-                </TouchableOpacity>
-                <Text style={{
-                  fontSize: isWeb ? 11 : 10,
-                  color: '#6B7280',
-                  textAlign: 'center',
-                  marginBottom: 2
-                }}>
-                  {tile.label}
-                </Text>
-                {tile.value ? (
-                  <Text style={{
-                    fontSize: isWeb ? 13 : 12,
-                    fontWeight: '600',
-                    color: '#1F2937',
-                    textAlign: 'center'
-                  }}>
-                    {tile.value}
-                  </Text>
-                ) : null}
-              </View>
-            ))}
-          </View>
-        </View>
-
-        {/* Discover Suppliers */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Discover suppliers</Text>
-          <View style={styles.supplierGrid}>
-            <View style={styles.supplierCard}>
-              <View style={styles.avatarWrapper}>
-                <Image source={require("../../../assets/images/3d_avatar_1.png")} style={styles.supplierAvatar} />
-              </View>
-              <TouchableOpacity style={styles.heartIcon}>
-                <Ionicons name="heart-outline" size={18} color="#999" />
-              </TouchableOpacity>
-              <Text style={styles.supplierName}>Sunway trading</Text>
-              <Text style={styles.supplierSub}>Random kaka</Text>
-              <Text style={styles.supplierDistance}>3 kms away, Mangalore</Text>
-              <View style={styles.ratingRow}>
-                <Ionicons name="star" size={13} color="#FFC107" />
-                <Text style={styles.ratingText}>4.5(6)</Text>
-              </View>
-            </View>
-            <View style={styles.supplierCard}>
-              <View style={styles.avatarWrapper}>
-                <Image source={require("../../../assets/images/3d_avatar_1.png")} style={styles.supplierAvatar} />
-              </View>
-              <TouchableOpacity style={styles.heartIcon}>
-                <Ionicons name="heart-outline" size={18} color="#999" />
-              </TouchableOpacity>
-              <Text style={styles.supplierName}>Sunway trading</Text>
-              <Text style={styles.supplierSub}>Random kaka</Text>
-              <Text style={styles.supplierDistance}>3 kms away, Mangalore</Text>
-              <View style={styles.ratingRow}>
-                <Ionicons name="star" size={13} color="#FFC107" />
-                <Text style={styles.ratingText}>4.5(6)</Text>
-              </View>
-            </View>
-          </View>
-        </View>
+        <WorkspaceLaunchpad
+          role="retailer"
+          primary={{title:'Find suppliers',detail:'Find partners to order from and restock your store.',icon:'people-outline',onPress:()=>router.push('/(retailer)/(tabs)/supplier')}}
+          actions={[
+            {title:'Open cart',detail:'Review items and check out.',icon:'bag-handle-outline',onPress:()=>router.push('/(retailer)/(tabs)/cart')},
+            {title:'Invoices & credit',detail:'Review invoices and credit requests.',icon:'receipt-outline',onPress:()=>router.push('/(retailer)/(tabs)/invoice')},
+          ]}
+        />
 
       </ScrollView>
       </SafeAreaView>
@@ -720,7 +506,7 @@ const styles = StyleSheet.create({
 
   /* Search */
   searchBarWrapper: { backgroundColor: "#fff", paddingHorizontal: 16, paddingVertical: 5 },
-  searchBar: { flexDirection: "row", alignItems: "center", backgroundColor: "#F5F5F5", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 5, gap: 10 },
+  searchBar: { flexDirection: "row", alignItems: "center", backgroundColor: theme.paper, borderWidth: 1, borderColor: theme.line, minHeight: 48, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 7, gap: 10 },
   searchInput: { flex: 1, fontSize: 14, color: "#333" },
   searchHistorySection: { marginTop: 12 },
   searchSectionLabel: { fontSize: 12, fontWeight: '600', color: '#6B7280', marginBottom: 8 },
@@ -732,45 +518,4 @@ const styles = StyleSheet.create({
   suggestionTextWrapper: { flex: 1 },
   suggestionName: { color: '#1F2937', fontSize: 14, fontWeight: '500' },
   suggestionType: { color: '#6B7280', fontSize: 12, marginTop: 2 },
-
-  /* Banner */
-  bannerSection: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16, width: "100%" },
-  bannerTitleRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 12 },
-  bannerTitle: { fontSize: 20, fontWeight: "800", color: "#1B5E20" },
-  bannerCardSmall: { width: 85, height: 200, borderRadius: 12, overflow: "hidden" },
-  bannerCardMain: { width: 230, height: 200, borderRadius: 12, overflow: "hidden" },
-  bannerImage: { width: "100%", height: "100%" },
-  bannerOverlaySmall: { position: "absolute", bottom: 0, left: 0, right: 0, padding: 8, backgroundColor: "rgba(0,0,0,0.55)" },
-  bannerOverlayMain: { position: "absolute", bottom: 0, left: 0, right: 0, padding: 14, backgroundColor: "rgba(0,0,0,0.35)" },
-  bannerCardLabel: { color: "#fff", fontSize: 11, fontWeight: "600" },
-  bannerCardSubLabel: { color: "#eee", fontSize: 9 },
-  bannerHeading: { fontSize: 16, fontWeight: "700", color: "#fff" },
-  bannerSubtext: { fontSize: 12, color: "#eee", marginTop: 2 },
-  shopButton: { backgroundColor: "#2E7D32", alignSelf: "center", paddingHorizontal: 28, paddingVertical: 12, borderRadius: 25, marginTop: 12 },
-  shopButtonText: { color: "#fff", fontSize: 14, fontWeight: "600" },
-  dotsRow: { flexDirection: "row", justifyContent: "center", gap: 6, marginTop: 10, marginBottom: 4 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-
-  /* Manage Store */
-  section: { marginHorizontal: 16, marginTop: 20 },
-  sectionTitle: { fontSize: 16, fontWeight: "700", color: "#1A1A1A", marginBottom: 12 },
-  storeRow4: { flexDirection: "row", justifyContent: "space-between" },
-  storeItem4: { alignItems: "flex-start", flex: 1 },
-  storeIconBox: { width: 52, height: 52, borderRadius: 14, justifyContent: "center", alignItems: "center", marginBottom: 6, position: "relative" },
-  itemBadge: { position: "absolute", top: 6, right: 6, width: 9, height: 9, borderRadius: 5, backgroundColor: "#2E7D32" },
-  storeItemLabel: { fontSize: 12, fontWeight: "600", color: "#1A1A1A" },
-  storeItemCount: { fontSize: 10, color: "#666", marginTop: 1 },
-
-  /* Discover Suppliers */
-  supplierGrid: { flexDirection: "row", gap: 12, marginBottom: 30, marginTop: 40 },
-  supplierCard: { flex: 1, backgroundColor: "#fff", borderRadius: 12, padding: 12, paddingTop: 46, shadowColor: "#000", shadowOpacity: 0.05, shadowRadius: 4, elevation: 2, position: "relative" },
-  avatarWrapper: { position: "absolute", top: -36, left: 12 },
-  supplierAvatar: { width: 64, height: 64, borderRadius: 32, borderWidth: 2, borderColor: "#fff" },
-  heartIcon: { position: "absolute", top: 10, right: 10 },
-  supplierName: { fontSize: 14, fontWeight: "700", color: "#1A1A1A" },
-  supplierSub: { fontSize: 12, color: "#666", marginTop: 2 },
-  supplierDistance: { fontSize: 11, color: "#999", marginTop: 2 },
-  ratingRow: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 4 },
-  ratingText: { fontSize: 12, color: "#333" },
 });
-// Added by Me

@@ -12,4 +12,6 @@ public interface CreditService {
     CreditAccountDTO acceptCreditAccount(String supplierId, String creditAccountId);
 
     CreditAccountDTO declineCreditAccount(String supplierId, String creditAccountId);
+    CreditAccountDTO getForSupplier(String supplierId, String creditId);
+    CreditAccountDTO getForRetailer(String retailerId, String supplierId);
 }

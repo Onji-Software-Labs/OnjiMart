@@ -1,23 +1,17 @@
 import axiosInstance from './axiosConfig';
 import { secureStorage } from '@/lib/secureStorage';
 
-export type ConnectionStatus = 'NONE' | 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'RECEIVED_PENDING'| 'CANCELLED';
+export type ConnectionStatus = 'UNKNOWN' | 'NONE' | 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'RECEIVED_PENDING'| 'CANCELLED';
 
 export const getConnectionStatus = async (supplierId: string): Promise<ConnectionStatus> => {
-  try {
-    const retailerId = await secureStorage.getItem('userId');
-    const res = await axiosInstance.get('/api/connections/status', {
-      params: { retailerId, supplierId },
-    });
-    const status = res?.data?.status;
-    const initiatedBy = res?.data?.initiatedBy;
-    if (status === 'PENDING' && initiatedBy === 'SUPPLIER') {
-      return 'RECEIVED_PENDING';
-    }
-    return (status as ConnectionStatus) ?? 'NONE';
-  } catch {
-    return 'NONE';
-  }
+  const retailerId = await secureStorage.getItem('userId');
+  if (!retailerId) throw new Error('Sign in to check connections.');
+  const { data } = await axiosInstance.get('/api/connections/status', {params:{retailerId,supplierId}});
+  if (!data || data.status === 'NONE' || data.status === 'CANCELLED') return 'NONE';
+  if (data.status === 'PENDING') return data.initiatedBy === 'SUPPLIER' ? 'RECEIVED_PENDING' : 'PENDING';
+  if (data.status === 'ACCEPTED') return 'ACCEPTED';
+  throw new Error('Unknown connection status.');
+
 };
 
 export const sendConnectionRequest = async (supplierId: string): Promise<void> => {

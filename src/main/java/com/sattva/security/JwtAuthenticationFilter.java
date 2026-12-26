@@ -43,7 +43,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         String requestHeader = request.getHeader("Authorization");
-        logger.info("Authorization Header: {}", requestHeader);
+
 
         String token = null;
         String identifier = null;
@@ -52,16 +52,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         if (requestHeader != null && requestHeader.startsWith("Bearer ")) {
             token = requestHeader.substring(7);
-            logger.info("JWT Token: {}", token);
+
             try {
                 identifier = jwtHelper.getPhoneNumberFromToken(token);
                 if (identifier == null) {
                     identifier = jwtHelper.getEmailFromToken(token);
                 }
                 userId = jwtHelper.getUserIdFromToken(token); // Log user ID if needed
-                logger.info("Extracted identifier: {}, userId: {}", identifier, userId);
+
             } catch (Exception e) {
-                logger.warn("Token validation error: {}", e.getMessage());
+                logger.debug("Rejected invalid session token.");
             }
         }
 
@@ -72,9 +72,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 UsernamePasswordAuthenticationToken authenticationToken = 
                         new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
                 SecurityContextHolder.getContext().setAuthentication(authenticationToken);
-                logger.info("User authenticated with identifier: {}", identifier);
+
             } else {
-                logger.warn("UserDetails not found for identifier: {}", identifier);
+                logger.debug("Session account not found.");
             }
         }
 

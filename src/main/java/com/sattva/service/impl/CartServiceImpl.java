@@ -10,6 +10,8 @@ import org.springframework.stereotype.Service;
 import com.sattva.dto.CartDTO;
 import com.sattva.dto.CartItemDTO;
 import com.sattva.exception.ResourceNotFoundException;
+import com.sattva.exception.InvalidInputException;
+import jakarta.transaction.Transactional;
 import com.sattva.model.Cart;
 import com.sattva.model.CartItem;
 import com.sattva.model.Product;
@@ -44,6 +46,7 @@ public class CartServiceImpl implements CartService {
     private SupplierRepository supplierRepository;
 
     @Override
+    @Transactional
     public CartDTO addProductToCart(String shopId, String supplierId, String productId, int quantity) {
 
         // Fetch shop
@@ -53,6 +56,15 @@ public class CartServiceImpl implements CartService {
         // Fetch supplier
         Supplier supplier = supplierRepository.findById(supplierId)
                 .orElseThrow(() -> new ResourceNotFoundException("Supplier not found with id: " + supplierId));
+
+        // Fetch product (FIXED)
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + productId));
+
+        if (quantity <= 0) throw new InvalidInputException("Quantity must be positive.");
+        if (product.getSupplier() == null || !supplierId.equals(product.getSupplier().getId())) {
+            throw new InvalidInputException("This product is not listed by the selected supplier.");
+        }
 
         final Cart cart;
 
@@ -64,12 +76,9 @@ public class CartServiceImpl implements CartService {
             newCart.setSupplier(supplier);
             cart = cartRepository.save(newCart);
         } else {
-            cart = existingCart;
+            cart = cartRepository.findForUpdate(existingCart.getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Cart was updated. Try again."));
         }
-
-        // Fetch product (FIXED)
-        Product product = productRepository.findById(productId)
-                .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + productId));
 
         // Find existing cart item
         CartItem cartItem = cartItemRepository
@@ -86,19 +95,16 @@ public class CartServiceImpl implements CartService {
             cartItem.setQuantity(cartItem.getQuantity() + quantity);
         }
 
-        cartItemRepository.save(cartItem);
+        cart.getItems().add(cartItemRepository.save(cartItem));
 
         return convertToCartDTO(cart);
     }
 
     @Override
+    @Transactional
     public List<CartDTO> getCartByShop(String shopId) {
 
         List<Cart> carts = cartRepository.findByShop_Id(shopId);
-
-        if (carts == null || carts.isEmpty()) {
-            throw new ResourceNotFoundException("Cart not found for shop with id: " + shopId);
-        }
 
         return carts.stream()
                 .map(this::convertToCartDTO)
@@ -106,15 +112,17 @@ public class CartServiceImpl implements CartService {
     }
 
     @Override
+    @Transactional
     public CartDTO removeProductFromCart(String cartId, String productId) {
 
-        Cart cart = cartRepository.findById(cartId)
+        Cart cart = cartRepository.findForUpdate(cartId)
                 .orElseThrow(() -> new ResourceNotFoundException("Cart not found with id: " + cartId));
 
         CartItem cartItem = cartItemRepository
                 .findByCart_IdAndProduct_ProductId(cartId, productId)
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found in the cart"));
 
+        cart.getItems().remove(cartItem);
         cartItemRepository.delete(cartItem);
 
         // If cart is empty, delete cart
@@ -126,9 +134,10 @@ public class CartServiceImpl implements CartService {
     }
 
     @Override
+    @Transactional
     public CartDTO updateProductQuantity(String cartId, String productId, int quantity) {
 
-        Cart cart = cartRepository.findById(cartId)
+        Cart cart = cartRepository.findForUpdate(cartId)
                 .orElseThrow(() -> new ResourceNotFoundException("Cart not found with id: " + cartId));
 
         CartItem cartItem = cartItemRepository
@@ -136,7 +145,8 @@ public class CartServiceImpl implements CartService {
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found in cart"));
 
         if (quantity <= 0) {
-            cartItemRepository.delete(cartItem);
+            cart.getItems().remove(cartItem);
+        cartItemRepository.delete(cartItem);
         } else {
             cartItem.setQuantity(quantity);
             cartItemRepository.save(cartItem);
@@ -175,6 +185,9 @@ public class CartServiceImpl implements CartService {
 
     private CartDTO convertToCartDTO(Cart cart) {
             CartDTO dto = modelMapper.map(cart, CartDTO.class);
+            dto.setShopId(cart.getShop().getId());
+            dto.setShopName(cart.getShop().getName());
+            dto.setShopAddress(com.sattva.util.ShopAddress.format(cart.getShop()));
 
             if (cart.getItems() != null && !cart.getItems().isEmpty()) {
                 List<CartItemDTO> items = cart.getItems()

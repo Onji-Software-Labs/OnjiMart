@@ -20,7 +20,13 @@ export interface BusinessSupplier {
   profileImageUrl?: string;
 }
 
-export const createSupplierBusiness = async (payload: BusinessSupplier) => {
+type CreateSupplierBusiness = Pick<BusinessSupplier, 'name' | 'address' | 'city' | 'contactNumber' | 'categoryIds' | 'subCategoryIds'> & {
+  supplierId: string;
+  pincode: number | string;
+  userType: string;
+  profileImageUrl?: string;
+};
+export const createSupplierBusiness = async (payload: CreateSupplierBusiness) => {
   const response = await axiosInstance.post('/api/supplier-business/create-full', payload);
   return response.data;
 };

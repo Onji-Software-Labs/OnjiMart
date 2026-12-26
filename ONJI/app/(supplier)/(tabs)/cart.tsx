@@ -1,3 +1,4 @@
+import { formatOrderItemsTotal, orderItemsTotal, orderState, filterSupplierOrders, supplierOrderFilters, type SupplierOrderFilter } from "@/lib/orderPresentation";
 import React, { useState } from 'react';
 import {
   FlatList,
@@ -32,7 +33,7 @@ const AVATAR = require('../../../assets/images/3davatar.png');
 // CONSTANTS
 // ─────────────────────────────────────────────────────────────
 
-const FILTERS = ['A-Z', 'Most Ordered', 'Recent', 'This Month'];
+
 
 type Tab = 'new' | 'active' | 'delivered';
 
@@ -43,6 +44,8 @@ type Tab = 'new' | 'active' | 'delivered';
 interface Order {
   id: string;
   supplierName: string;
+  orderTime: number;
+  productLines: number;
   location: string;
   phone: string;
   orderId: string;
@@ -53,7 +56,7 @@ interface Order {
   totalShipmentItems: string;
   totalQty: string;
   total: string;
-  status: 'Approved' | 'Delivered';
+  status: string;
   isNewBuyer: boolean;
   expanded: boolean;
 }
@@ -62,59 +65,7 @@ interface Order {
 // DUMMY DATA
 // ─────────────────────────────────────────────────────────────
 
-const dummyNewOrders: Order[] = Array.from({ length: 4 }, (_, i) => ({
-  id: `new-${i + 1}`,
-  supplierName: 'Harvest Ledger Sourcing',
-  location: 'Udupi',
-  phone: '7349322258',
-  orderId: '#HL-99284',
-  date: 'Oct 24, 2023',
-  time: '09:45 AM',
-  deliveryTime: 'Afternoon',
-  paymentType: 'Credit Requested',
-  totalShipmentItems: '18 Items',
-  totalQty: '240 Kg',
-  total: '₹6,520',
-  status: 'Approved',
-  isNewBuyer: i < 2,
-  expanded: true, // new requests are expanded by default
-}));
 
-const dummyActiveOrders: Order[] = Array.from({ length: 4 }, (_, i) => ({
-  id: `active-${i + 1}`,
-  supplierName: 'Harvest Ledger Sourcing',
-  location: 'Udupi',
-  phone: '7349322258',
-  orderId: '#HL-99284',
-  date: 'Oct 24, 2023',
-  time: '09:45 AM',
-  deliveryTime: 'Afternoon',
-  paymentType: 'Credit Requested',
-  totalShipmentItems: '18 Items',
-  totalQty: '240 Kg',
-  total: '₹6,520',
-  status: 'Approved',
-  isNewBuyer: false,
-  expanded: false,
-}));
-
-const dummyDeliveredOrders: Order[] = Array.from({ length: 4 }, (_, i) => ({
-  id: `delivered-${i + 1}`,
-  supplierName: 'Harvest Ledger Sourcing',
-  location: 'Udupi',
-  phone: '7349322258',
-  orderId: '#HL-99284',
-  date: 'Oct 24, 2023',
-  time: '09:45 AM',
-  deliveryTime: 'Afternoon',
-  paymentType: 'Credit Requested',
-  totalShipmentItems: '18 Items',
-  totalQty: '240 Kg',
-  total: '₹6,520',
-  status: 'Delivered',
-  isNewBuyer: false,
-  expanded: false,
-}));
 
 // ─────────────────────────────────────────────────────────────
 // MAIN SCREEN
@@ -122,12 +73,12 @@ const dummyDeliveredOrders: Order[] = Array.from({ length: 4 }, (_, i) => ({
 
 export default function OrderRequestScreen() {
   const [selectedTab, setSelectedTab] = useState<Tab>('new');
-  const [selectedFilter, setSelectedFilter] = useState('Recent');
+  const [selectedFilter, setSelectedFilter] = useState<SupplierOrderFilter | null>(null);
   const [newOrders, setNewOrders] = useState<Order[]>([]);
   const [activeOrders, setActiveOrders] = useState<Order[]>([]);
   const [deliveredOrders, setDeliveredOrders] = useState<Order[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [viewMode, setViewMode] = useState<'aggregate' | 'retailer'>('retailer');
+
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -204,8 +155,6 @@ export default function OrderRequestScreen() {
 
         const mapOrder = (raw: any, defaultExpanded: boolean): Order => {
 
-          console.log("RAW ORDER");
-          console.log(raw);
 
           let date = '', time = '';
           try {
@@ -214,20 +163,7 @@ export default function OrderRequestScreen() {
             time = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
           } catch { date = raw.orderDate || ''; }
 
-          const subtotal =
-          raw.subtotal ??
-          raw.items?.reduce(
-            (sum: number, item: any) =>
-              sum + item.requestedQuantity * item.unitPrice,
-            0
-          ) ??
-          0;
-
-        const tax = subtotal * 0.05;
-
-        const grandTotal =
-        raw.grandTotal ??
-        subtotal + subtotal * 0.05;
+          const subtotal = orderItemsTotal(raw);
 
         const totalQty = raw.items?.reduce(
         (sum: number, item: any) =>
@@ -243,6 +179,8 @@ export default function OrderRequestScreen() {
           return {
             id: String(raw.id || raw.orderId),
             supplierName: raw.retailerName || raw.shopName || 'Retailer',
+            orderTime: new Date(raw.orderDate || raw.createdAt).getTime(),
+            productLines: raw.items?.length ?? 0,
             location: raw.retailerAddress
             ? raw.retailerAddress.split(",")[1]?.trim() ?? ""
             : "",
@@ -260,9 +198,9 @@ export default function OrderRequestScreen() {
             deliveryTime: raw.deliveryTime || 'N/A',
             paymentType: raw.paymentType || 'N/A',
             totalShipmentItems: `${raw.items?.length ?? 0} Items`,
-            totalQty: `${totalQty} Kg`,
-            total: `₹${grandTotal.toLocaleString()}`,
-            status: raw.status === 'DELIVERED' ? 'Delivered' : 'Approved',
+            totalQty: String(totalQty),
+            total: formatOrderItemsTotal(subtotal),
+            status: orderState(raw.status, raw.completed).label,
             isNewBuyer: raw.isNewBuyer ?? false,
             expanded: defaultExpanded,
           };
@@ -800,50 +738,9 @@ export default function OrderRequestScreen() {
           Order Requests
         </Text> */}
 
-        {/* AGGREGATE / RETAILER ORDERS TOGGLE */}
-        <View
-          style={{
-          backgroundColor: '#ECEDEE',
-  borderRadius: 12,          // was 20
-  flexDirection: 'row',
-  padding: 3,                 // was 4
-  marginBottom: 12,           // was 16
-  marginTop:10,
-  height:45,
-          }}
-        >
-          <TouchableOpacity
-            onPress={() => setViewMode('aggregate')}
-            style={{
-              flex: 1,
-              backgroundColor: viewMode === 'aggregate' ? '#fff' : 'transparent',
-      paddingVertical: 9,      // was 14
-      borderRadius: 8,        // was 16
-      alignItems: 'center',
-            }}
-          >
-    <Text style={{ color: viewMode === 'aggregate' ? '#2E7D32' : '#353637', fontWeight: '600', fontSize: 13 }}>
-
-              Aggregate
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setViewMode('retailer')}
-            style={{
-              flex: 1,
-              backgroundColor: viewMode === 'retailer' ? '#fff' : 'transparent',
-      paddingVertical: 9,      // was 14
-      borderRadius: 8,        // was 16
-      alignItems: 'center',
-            }}
-          >
-       <Text style={{ color: viewMode === 'retailer' ? '#2E7D32' : '#353637', fontWeight: '600', fontSize: 13 }}>
-              Retailer Orders
-            </Text>
-          </TouchableOpacity>
-        </View>
-
+        <Text accessibilityRole="header" style={{fontSize: 20, fontWeight: "700", marginVertical: 10}}>
+          Retailer Orders
+        </Text>
         {/* SEARCH + FILTER */}
         <View
           style={{
@@ -870,7 +767,8 @@ export default function OrderRequestScreen() {
             <TextInput
               value={searchQuery}
               onChangeText={setSearchQuery}
-              placeholder='Search "Random kaka"'
+              placeholder="Search by retailer or order ID"
+              accessibilityLabel="Search by retailer or order ID"
               placeholderTextColor="#92999E"
               style={{ flex: 1, marginLeft: 10, color: '#111827' }}
             />
@@ -878,27 +776,13 @@ export default function OrderRequestScreen() {
 
           </View>
 
-          <TouchableOpacity
-            style={{
-              width: 52,
-              height: 52,
-              borderRadius: 14,
-              backgroundColor: '#fff',
-              borderWidth: 1,
-              borderColor: '#E5E7EB',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Feather name="sliders" size={20} color="#2F8F2F" />
-          </TouchableOpacity>
         </View>
 
         {/* TABS — New Requests | Active | Delivered */}
         <View style={{ flexDirection: 'row', marginTop: 18, gap: 20 }}>
           {(
             [
-              { key: 'new', label: 'New Requests (5+)' },
+              { key: 'new', label: 'New Requests' },
               { key: 'active', label: 'Active' },
               { key: 'delivered', label: 'Delivered' },
             ] as { key: Tab; label: string }[]
@@ -929,12 +813,14 @@ export default function OrderRequestScreen() {
 
         {/* FILTER CHIPS */}
         <View style={{ flexDirection: 'row', marginTop: 16, gap: 10, flexWrap: 'wrap' }}>
-          {FILTERS.map(filter => {
+          {supplierOrderFilters.map(filter => {
             const isSelected = selectedFilter === filter;
             return (
               <TouchableOpacity
                 key={filter}
-                onPress={() => setSelectedFilter(filter)}
+                accessibilityRole="button"
+                accessibilityState={{selected: isSelected}}
+                onPress={() => setSelectedFilter(isSelected ? null : filter)}
                 style={{
                   backgroundColor: isSelected ? '#E9D5FF' : '#F3E8FF',
                   paddingHorizontal: 14,
@@ -977,15 +863,10 @@ export default function OrderRequestScreen() {
 ) : (
 
   <>
-  {console.log("selectedTab:", selectedTab)}
-  {console.log("new:", newOrders.length)}
-  {console.log("active:", activeOrders.length)}
-  {console.log("delivered:", deliveredOrders.length)}
-  {console.log("current:", getCurrentOrders().length)}
 
   
   <FlatList
-    data={getCurrentOrders()}
+    data={filterSupplierOrders(getCurrentOrders(), searchQuery, selectedFilter)}
     keyExtractor={item => item.id}
     renderItem={renderCard}
     contentContainerStyle={{
@@ -1003,7 +884,7 @@ export default function OrderRequestScreen() {
     }
     ListEmptyComponent={
       <View style={{ alignItems: 'center', marginTop: 60 }}>
-        <Text style={{ color: '#9CA3AF', fontSize: 15 }}>No {selectedTab} orders</Text>
+        <Text style={{ color: '#9CA3AF', fontSize: 15 }}>{searchQuery.trim() || selectedFilter ? "No orders match your filters" : "No " + selectedTab + " orders"}</Text>
       </View>
     }
   />

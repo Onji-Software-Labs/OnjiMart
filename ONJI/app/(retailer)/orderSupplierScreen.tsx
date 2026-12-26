@@ -1199,18 +1199,7 @@ if (!cartItemsRef.current?.length) {
             }
             router.push({
               pathname: "/(retailer)/checkout",
-              params: {
-                cart: JSON.stringify({
-                  supplierId,
-                  supplierName,
-                  cartId: cartIdRef.current,
-                  items: Object.entries(cart).map(([productId, qty]) => ({
-                    productId,
-                    quantity: qty,
-                    ...cartProductsMap[productId],
-                  })),
-                }),
-              },
+              params: { shopId: shopIdRef.current, cartId: cartIdRef.current },
             });
           }}
         >

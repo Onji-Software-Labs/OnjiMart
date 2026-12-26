@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ScrollView,
   View,
@@ -10,7 +10,10 @@ import {
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { getOrderDetails } from '@/lib/api/order';
+import { findOrderInvoice, type InvoiceDetailsResponse } from '@/lib/api/invoice';
+import { formatOrderItemsTotal, orderItemsTotal } from '@/lib/orderPresentation';
+import { getOrderDetails, cancelOrder } from '@/lib/api/order';
+import { getRetailerCredit, submitCredit, type CreditRequest } from '@/lib/api/credit';
 
 // ---------- Types matching the API response ----------
 
@@ -48,7 +51,7 @@ type OrderAPI = {
   retailerAddress: string;
   totalOrderItems: number;
   subtotal: number;
-  taxAmount: number;
+  taxAmount: number | null;
   grandTotal: number;
   completed: boolean;
 };
@@ -78,8 +81,10 @@ function statusTitle(status: string) {
     case 'NEW':
     case 'PENDING':
       return 'Your order is pending';
+    case 'PROCESSING':
     case 'CONFIRMED':
       return 'Your order is confirmed';
+    case 'COMPLETED':
     case 'DELIVERED':
       return 'Your order has been delivered';
     case 'CANCELLED':
@@ -96,9 +101,68 @@ export default function OrderDetailsScreen() {
   const [order, setOrder] = useState<OrderAPI | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const cancelling = useRef(false);
+  const [credit, setCredit] = useState<CreditRequest | null>(null);
+  const [invoice, setInvoice] = useState<InvoiceDetailsResponse | null>(null);
+  const [invoiceState, setInvoiceState] = useState<"loading" | "ready" | "pending" | "error">("loading");
+  const [invoiceAttempt, setInvoiceAttempt] = useState(0);
+  const deliveredOrderId = order?.status === "COMPLETED" ? order.id : undefined;
+  useEffect(() => {
+    if (!deliveredOrderId) return;
+    let active = true;
+    setInvoice(null);
+    setInvoiceState("loading");
+    findOrderInvoice(deliveredOrderId).then(result => {
+      if (!active) return;
+      setInvoice(result);
+      setInvoiceState(result ? "ready" : "pending");
+    }).catch(() => { if (active) setInvoiceState("error"); });
+    return () => { active = false; };
+  }, [deliveredOrderId, invoiceAttempt]);
+  const [creditLoaded, setCreditLoaded] = useState(false);
+  useEffect(() => {
+    if (!order || order.status !== "COMPLETED") return;
+    let active = true;
+    getRetailerCredit(order.retailerId, order.supplierId).then(result => {
+      if (active) { setCredit(result); setCreditLoaded(true); }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [order]);
+  async function requestCredit() {
+    if (!order || cancelling.current) return;
+    cancelling.current = true;
+    setSaving(true);
+    setActionError("");
+    try { setCredit(await submitCredit(order.supplierId)); }
+    catch (error: any) { setActionError(error?.response?.data?.error || "Could not request credit."); }
+    finally { cancelling.current = false; setSaving(false); }
+  }
+
+  async function cancel() {
+    if (cancelling.current || !order || order.status !== "NEW") return;
+    cancelling.current = true;
+    setSaving(true);
+    setActionError("");
+    try {
+      setOrder(await cancelOrder(order.id));
+      setConfirmCancel(false);
+    } catch (error: any) {
+      setActionError(error?.response?.data?.error || "Could not cancel this order. Try again.");
+    } finally {
+      cancelling.current = false;
+      setSaving(false);
+    }
+  }
 
   const loadOrder = useCallback(async () => {
-    if (!orderId) return;
+    if (!orderId) {
+      setError("No order selected.");
+      setLoading(false);
+      return;
+    }
     try {
       setError(null);
       const data = await getOrderDetails(orderId);
@@ -158,13 +222,12 @@ export default function OrderDetailsScreen() {
           </Text>
         </View>
 
-        {/* Edit address / time slot */}
-        <TouchableOpacity style={styles.rowCard} activeOpacity={0.7}>
-          <Text style={styles.rowCardText} numberOfLines={1}>
-            {order.retailerAddress || 'Edit Address or Time slot'}
+        <View style={styles.rowCard}>
+          <Text style={styles.rowCardText}>
+            {[order.shopName, order.retailerAddress].filter(Boolean).join(" · ") || "No saved delivery address"}
           </Text>
           <Ionicons name="location-outline" size={20} color="#2E7D32" />
-        </TouchableOpacity>
+        </View>
 
         {/* Transaction info */}
         <View style={styles.infoRow}>
@@ -206,22 +269,8 @@ export default function OrderDetailsScreen() {
         </View>
 
         {/* Nudge supplier */}
-        <View style={styles.nudgeCard}>
-          <Ionicons
-            name="location-outline"
-            size={18}
-            color="#1B8A4B"
-            style={{ marginRight: 8 }}
-          />
-          <Text style={styles.nudgeText}>
-            Remind {order.supplierName || 'the supplier'} to check order
-          </Text>
-          <TouchableOpacity style={styles.nudgeButton} activeOpacity={0.8}>
-            <Text style={styles.nudgeButtonText}>Nudge</Text>
-          </TouchableOpacity>
-        </View>
         {/* Ordered items */}
-        <Text style={styles.sectionTitle}>Requested Ordered Items</Text>
+        <Text style={styles.sectionTitle}>Order items</Text>
         <View style={styles.itemsCard}>
           {order.items.map((item, index) => (
             <View
@@ -237,35 +286,66 @@ export default function OrderDetailsScreen() {
               <View style={styles.itemInfo}>
                 <Text style={styles.itemName}>{item.productName}</Text>
                 <Text style={styles.itemMeta}>
-                  {item.requestedQuantity} x ₹{item.unitPrice}/unit
+                  {item.requestedQuantity} requested
+                  {order.status === "PROCESSING" || order.status === "COMPLETED" ? " · " + item.fulfilledQuantity + " fulfilled" : ""}
+                  {" · " + formatOrderItemsTotal(item.unitPrice) + "/unit"}
                   {item.backordered ? '  ·  backordered' : ''}
                 </Text>
               </View>
               <Text style={styles.itemPrice}>
-                ₹{item.totalPrice.toLocaleString('en-IN')}
+                {formatOrderItemsTotal(item.totalPrice)}
               </Text>
             </View>
           ))}
         </View>
 
-        {/* Payment note */}
-        <View style={styles.paymentNote}>
-          <Ionicons
-            name="information-circle-outline"
-            size={16}
-            color="#1B8A4B"
-            style={{ marginRight: 6, marginTop: 1 }}
-          />
-          <Text style={styles.paymentNoteText}>
-            Mode of Payment Requested. Pay Now if Online, Option Available
-            Once Order Has Been Approved
-          </Text>
-        </View>
-
-        {/* Pay now (disabled until approved) */}
-        <TouchableOpacity style={styles.payButton} disabled={!order.completed}>
-          <Text style={styles.payButtonText}>Pay now</Text>
-        </TouchableOpacity>
+        {order.status !== "CANCELLED" && (
+          <View style={styles.paymentNote}>
+            <Text style={styles.paymentNoteText}>Items total: {formatOrderItemsTotal(orderItemsTotal(order))}</Text>
+          </View>
+        )}
+        {order.status === "COMPLETED" && (
+          <View style={{ padding: 16, gap: 8 }}>
+            {invoice?.id && invoiceState === "ready" ? (
+              <TouchableOpacity accessibilityRole="button" onPress={() => router.push({
+                pathname: "/(retailer)/(tabs)/invoiceDetails", params: { invoiceId: invoice.id },
+              })}>
+                <Text style={{ color: "#15803D", fontWeight: "700" }}>View invoice · {formatOrderItemsTotal(invoice.totalPrice)}</Text>
+              </TouchableOpacity>
+            ) : invoiceState === "loading" ? <Text>Checking invoice…</Text> : (
+              <>
+                <Text accessibilityRole={invoiceState === "error" ? "alert" : undefined}>
+                  {invoiceState === "error" ? "Could not check the invoice." : "The supplier hasn’t issued an invoice yet."}
+                </Text>
+                <TouchableOpacity accessibilityRole="button" onPress={() => setInvoiceAttempt(n => n + 1)}>
+                  <Text style={{ color: "#15803D" }}>Check for invoice</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+        )}
+        {!!actionError && <Text accessibilityRole="alert">{actionError}</Text>}
+        {order.status === "COMPLETED" && creditLoaded && (
+          <View style={{padding:16}}>
+            {credit ? <Text>Supplier credit: {credit.status === "NEW" ? "awaiting decision" : credit.status === "ONGOING" ? "approved" : "declined"}</Text> :
+              <TouchableOpacity accessibilityRole="button" onPress={requestCredit} disabled={saving}>
+                <Text>{saving ? "Sending…" : "Request supplier credit"}</Text>
+              </TouchableOpacity>}
+          </View>
+        )}
+        {order.status === "NEW" && (
+          <View style={{ padding: 16, gap: 10 }}>
+            {confirmCancel ? (
+              <>
+                <Text>Cancel this order? This cannot be undone.</Text>
+                <TouchableOpacity accessibilityRole="button" onPress={cancel} disabled={saving}><Text>{saving ? "Cancelling…" : "Confirm cancellation"}</Text></TouchableOpacity>
+                <TouchableOpacity accessibilityRole="button" onPress={() => setConfirmCancel(false)} disabled={saving}><Text>Keep order</Text></TouchableOpacity>
+              </>
+            ) : (
+              <TouchableOpacity accessibilityRole="button" onPress={() => setConfirmCancel(true)}><Text>Cancel order</Text></TouchableOpacity>
+            )}
+          </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );

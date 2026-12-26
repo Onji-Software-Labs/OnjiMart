@@ -1,10 +1,15 @@
 import axios from 'axios';
+import Constants from 'expo-constants';
 import { secureStorage } from '@/lib/secureStorage';
 
 const PUBLIC_ROUTES = ['/api/auth/send-otp', '/api/auth/login'];
 
+const origin = typeof window === 'undefined' ? undefined : window.location.origin;
+const localBrowser = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+const apiBaseURL = localBrowser ? origin : process.env.EXPO_PUBLIC_API_URL || origin;
+
 const axiosInstance = axios.create({
-  baseURL: 'http://35.207.226.72:5000',
+  baseURL: apiBaseURL,
   timeout: 15000, // ⛔ important for detecting hangs
   headers: {
     'Content-Type': 'application/json',
@@ -15,74 +20,25 @@ const axiosInstance = axios.create({
 // ===============================
 // 🔥 REQUEST INTERCEPTOR
 // ===============================
-axiosInstance.interceptors.request.use(
-  async (config) => {
-    console.log('\n🚀 ========== REQUEST START ==========');
-    console.log('➡️ URL:', (config.baseURL || '') + config.url);
-    console.log('➡️ METHOD:', config.method);
-    console.log('➡️ DATA:', JSON.stringify(config.data));
-    console.log('➡️ HEADERS:', config.headers);
-
-    try {
-      const isPublic = PUBLIC_ROUTES.some((route) => config.url?.includes(route));
-
-      console.log('🔍 IS PUBLIC ROUTE:', isPublic);
-
-      if (!isPublic) {
-        console.log('🔐 Fetching token...');
-
-        const token = await secureStorage.getItem('token');
-
-        console.log('🎯 TOKEN RESULT:', token);
-
-        if (token && config.headers) {
-          config.headers.Authorization = `Bearer ${token}`;
-          console.log('✅ Authorization header added');
-        } else {
-          console.log('⚠️ No token found');
-        }
-      } else {
-        console.log('🌍 Public route → skipping token');
-      }
-
-      console.log('📦 REQUEST READY\n');
-      return config;
-    } catch (error) {
-      console.log('❌ INTERCEPTOR ERROR:', error);
-      return config;
+axiosInstance.interceptors.request.use(async config => {
+  const extra = Constants.expoConfig?.extra;
+  if (extra?.androidQa === true) {
+    if (typeof extra.qaApiOrigin !== 'string' || !config.url?.startsWith('/api/')) {
+      throw new Error('Android QA requests require the configured test backend.');
     }
-  },
-  (error) => {
-    console.log('❌ REQUEST INTERCEPTOR FAILED:', error);
-    return Promise.reject(error);
-  },
-);
-
-// ===============================
-// 🔥 RESPONSE INTERCEPTOR
-// ===============================
-axiosInstance.interceptors.response.use(
-  (response) => {
-    console.log('\n📩 ========= RESPONSE SUCCESS =========');
-    console.log('📊 STATUS:', response.status);
-    console.log('📦 DATA:', JSON.stringify(response.data));
-    console.log('=====================================\n');
-
-    return response;
-  },
-  (error) => {
-    console.log('\n❌ ========= RESPONSE ERROR =========');
-
-    console.log('🔥 MESSAGE:', error.message);
-    console.log('🔥 CODE:', error.code);
-    console.log('🔥 STATUS:', error?.response?.status);
-    console.log('🔥 DATA:', error?.response?.data);
-    console.log('🔥 REQUEST:', error.request);
-
-    console.log('=====================================\n');
-
-    return Promise.reject(error);
-  },
-);
+    if (apiBaseURL && new URL(apiBaseURL).origin === extra.qaApiOrigin) {
+      throw new Error('The QA backend cannot be the existing app backend.');
+    }
+    config.baseURL = extra.qaApiOrigin;
+  } else if (!apiBaseURL) {
+    throw new Error("Set the OnjiMart API URL for this build.");
+  }
+  const isPublic = PUBLIC_ROUTES.some(route => config.url?.includes(route));
+  if (!isPublic && !config.headers.Authorization) {
+    const token = await secureStorage.getItem('token') || await secureStorage.getItem('jwtToken');
+    if (token) config.headers.Authorization = 'Bearer ' + token;
+  }
+  return config;
+});
 
 export default axiosInstance;
