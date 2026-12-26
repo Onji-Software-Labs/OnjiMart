@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
 const CLOUD_NAME = 'dqu9umaxf';
@@ -12,6 +13,10 @@ const UPLOAD_PRESET = 'onjimart';
  * @returns The permanent public Cloudinary URL (https://res.cloudinary.com/...)
  */
 export async function uploadImageToCloudinary(localUri: string): Promise<string> {
+    if (Constants.expoConfig?.extra?.androidQa === true) {
+        throw new Error("Photo uploads to the live media service are disabled in Android QA.");
+    }
+
     const formData = new FormData();
 
     if (Platform.OS === 'web') {

@@ -1,6 +1,8 @@
 package com.sattva;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import java.time.LocalDate;
 import java.util.UUID;
@@ -26,11 +28,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.transaction.annotation.Transactional;
 
+@org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 @SpringBootTest(properties = {
-    "spring.datasource.url=jdbc:mysql://127.0.0.1:3307/sattva",
+    "spring.datasource.url=jdbc:mysql://127.0.0.1:${ONJI_TEST_DB_PORT:3307}/sattva",
     "spring.datasource.username=onji_local",
     "spring.datasource.password=${ONJI_TEST_DB_PASSWORD}",
-    "spring.jpa.hibernate.ddl-auto=validate",
+    "spring.jpa.hibernate.ddl-auto=${ONJI_TEST_DDL_MODE:validate}",
     "spring.jpa.show-sql=false",
     "wati.api.url=http://127.0.0.1:1",
     "wati.api.token=local-test-disabled"
@@ -43,11 +46,14 @@ class LocalOrderIntegrationTest {
     @Autowired CartService carts;
     @Autowired OrderService orders;
     @Autowired InvoiceService invoices;
+    @Autowired org.springframework.test.web.servlet.MockMvc mvc;
+    @Autowired com.sattva.security.JwtHelper jwt;
+    @Autowired com.fasterxml.jackson.databind.ObjectMapper json;
     @Autowired CreditService credits;
     @Autowired com.sattva.service.impl.ConnectionService connections;
 
     @Test
-    void supplierListsRetailerOrdersAndBothSeeDelivery() {
+    void supplierListsRetailerOrdersAndBothSeeDelivery() throws Exception {
         String suffix = UUID.randomUUID().toString();
         User retailerUser = account(UserType.RETAILER, "retailer-" + suffix);
         User supplierUser = account(UserType.SUPPLIER, "supplier-" + suffix);
@@ -113,15 +119,35 @@ class LocalOrderIntegrationTest {
         connections.accept(retailerId, supplierId, "SUPPLIER");
         em.flush(); em.clear();
         assertEquals(com.sattva.enums.ConnectionStatus.ACCEPTED, connections.getStatus(retailerId, supplierId).orElseThrow().getStatus());
-        String orderId = place(request, retailerId);
+        String retailerToken = "Bearer " + jwt.generateToken(retailerUser.getPhoneNumber(), retailerId, "phoneNumber");
+        String supplierToken = "Bearer " + jwt.generateToken(supplierUser.getPhoneNumber(), supplierId, "phoneNumber");
+        String orderId = submitThroughApi(request, retailerId, retailerToken, supplierToken);
         assertEquals(6, products.getProductById(product.getProductId()).getStockQuantity());
-        var invoice = invoices.generateInvoice(supplier.getId(), orderId, 30.0);
-        assertInvoiceAmounts(invoice);
-        assertEquals("Test Apples", invoice.getInvoiceOrderItems().get(0).getProductName());
-        assertEquals(invoice.getId(), invoices.generateInvoice(supplier.getId(), orderId, null).getId());
+        var issue = mvc.perform(post("/api/invoices/generate")
+                        .header("Authorization", supplierToken).param("supplierId", supplierId)
+                        .param("orderId", orderId).param("deliveryCharge", "30"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalPrice").value(150.0))
+                .andReturn().getResponse().getContentAsString();
+        String invoiceId = json.readTree(issue).get("id").asText();
+        mvc.perform(post("/api/invoices/generate").header("Authorization", supplierToken)
+                        .param("supplierId", supplierId).param("orderId", orderId))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(invoiceId));
         em.flush();
         em.clear();
-        assertInvoiceAmounts(invoices.viewInvoice(invoice.getId(), retailerId));
+        var invoice = invoices.viewInvoice(invoiceId, retailerId);
+        assertInvoiceAmounts(invoice);
+        assertEquals("Test Apples", invoice.getInvoiceOrderItems().get(0).getProductName());
+        mvc.perform(get("/api/notifications/{id}", retailerId).header("Authorization", retailerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].orderId").value(orderId))
+                .andExpect(jsonPath("$[0].invoiceId").value(invoice.getId()));
+        mvc.perform(get("/api/notifications/{id}", retailerId).header("Authorization", supplierToken))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/invoices/{id}", invoice.getId()).header("Authorization", retailerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(invoice.getId()))
+                .andExpect(jsonPath("$.totalPrice").value(150.0));
         assertInvoiceAmounts(invoices.viewInvoice(invoice.getId(), supplierId));
         var retailerInvoices = invoices.getInvoicesForRetailer(retailerId);
         var supplierInvoices = invoices.getInvoicesForSupplier(supplierId);
@@ -155,8 +181,12 @@ class LocalOrderIntegrationTest {
         assertThrows(ForbiddenException.class, () -> orders.getOrderById(orderId, "unrelated"));
     }
 
-    private String place(CreateOrderRequestDTO request, String retailerId) {
-        var placed = orders.createOrderFromCart(request, retailerId);
+    private String submitThroughApi(CreateOrderRequestDTO request, String retailerId,
+                                    String retailerToken, String supplierToken) throws Exception {
+        var orderJson = mvc.perform(post("/api/orders/submit").header("Authorization", retailerToken)
+                        .contentType("application/json").content(json.writeValueAsString(request)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        var placed = json.readValue(orderJson, com.sattva.dto.OrderDTO.class);
         assertEquals(OrderStatus.NEW, placed.getStatus());
         assertEquals(request.getDeliveryDate(), placed.getDeliveryDate());
         assertEquals("Shop B", placed.getShopName());
@@ -176,13 +206,19 @@ class LocalOrderIntegrationTest {
         line.setItemId(placed.getItems().iterator().next().getId());
         line.setFulfilledQuantity(6);
         edit.setItems(java.util.List.of(line));
-        orders.editOrder(placed.getId(), edit, supplierId);
-        var processing = orders.fulfillOrder(placed.getId(), supplierId);
+        mvc.perform(put("/api/orders/{id}/edit", placed.getId()).header("Authorization", supplierToken)
+                        .contentType("application/json").content(json.writeValueAsString(edit)))
+                .andExpect(status().isOk());
+        mvc.perform(put("/api/orders/{id}/fulfill", placed.getId()).header("Authorization", supplierToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PROCESSING"));
+        var processing = orders.getOrderById(placed.getId(), supplierId);
         assertEquals(OrderStatus.PROCESSING, processing.getStatus());
         assertEquals(6, processing.getItems().iterator().next().getFulfilledQuantity());
         em.flush();
         em.clear();
-        var delivered = orders.markDelivered(placed.getId(), supplierId);
+        mvc.perform(put("/api/orders/{id}/deliver", placed.getId()).header("Authorization", supplierToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+        var delivered = orders.getOrderById(placed.getId(), supplierId);
         assertEquals(OrderStatus.COMPLETED, delivered.getStatus());
         assertTrue(delivered.isCompleted());
         em.flush();
