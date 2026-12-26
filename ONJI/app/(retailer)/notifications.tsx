@@ -669,6 +669,14 @@ export default function NotificationsScreen() {
     }
   };
 
+  const openInvoiceNotification = (invoiceId: unknown) => {
+    if (typeof invoiceId !== 'string' || !invoiceId.trim()) return;
+    router.push({
+      pathname: '/(retailer)/(tabs)/invoiceDetails',
+      params: { invoiceId: invoiceId.trim() },
+    });
+  };
+
   // Split orders into today and past
   const todayNotifications = notificationsList.filter(
     n => isToday(n.createdAt)
@@ -826,14 +834,7 @@ export default function NotificationsScreen() {
                   key={notification.id || idx}
                   message={notification.notificationText}
                   timeString={formatTime(notification.createdAt)}
-                  onPress={() => {}}
-                  //   router.push({
-                  //     pathname: "/(supplier)/orderDetails",
-                  //     params: {
-                  //       orderId: notification.orderId,
-                  //     },
-                  //   })
-                  // }
+                  onPress={notification.invoiceId ? () => openInvoiceNotification(notification.invoiceId) : undefined}
                 />
               ))}
 
@@ -843,14 +844,7 @@ export default function NotificationsScreen() {
                   key={notification.id || `past-${idx}`}
                   message={notification.notificationText}
                   timeString={formatTime(notification.createdAt)}
-                  onPress={() => {}}
-                  //   router.push({
-                  //     pathname: "/(supplier)/orderDetails",
-                  //     params: {
-                  //       orderId: notification.orderId,
-                  //     },
-                  //   })
-                  // }
+                  onPress={notification.invoiceId ? () => openInvoiceNotification(notification.invoiceId) : undefined}
                 />
               ))}
 

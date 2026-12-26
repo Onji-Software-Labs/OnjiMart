@@ -10,6 +10,8 @@ import java.util.Optional;
 public interface ConnectionRepository extends JpaRepository<Connection, Long> {
     Optional<Connection> findByRetailerIdAndSupplierId(String retailerId, String supplierId);
 
+    Optional<Connection> findFirstByRetailerIdAndSupplierIdOrderByIdDesc(String retailerId, String supplierId);
+
     List<Connection> findByRetailerIdAndStatus(String retailerId, ConnectionStatus status);
 
     //Fetch all pending requests for the supplier

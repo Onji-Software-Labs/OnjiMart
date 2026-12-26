@@ -17,7 +17,9 @@ import { Image } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useEffect } from "react";
 import axiosInstance from "@/lib/api/axiosConfig";
-import { editOrder } from "@/lib/api/order";
+import { editOrder, markOrderDelivered } from "@/lib/api/order";
+import { findOrderInvoice, generateOrderInvoice, type InvoiceDetailsResponse } from "@/lib/api/invoice";
+import { formatOrderItemsTotal, orderItemsTotal, parseDeliveryCharge } from "@/lib/orderPresentation";
 
 
 const AVATAR = require("../../assets/images/3davatar.png");
@@ -26,26 +28,82 @@ import { useState } from "react";
 export default function OrderDetails() {
 
     const { orderId } = useLocalSearchParams();
-    console.log("ORDER ID:", orderId);
     const [order, setOrder] = useState<any>(null);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState("");
 
     const [isEditing, setIsEditing] = useState(false);
     const [showEditedOrder, setShowEditedOrder] = useState(false);
     const [hasEditedOrder, setHasEditedOrder] = useState(false);
-    const disableActions = hasEditedOrder && !showEditedOrder;
+    const [delivering, setDelivering] = useState(false);
+    const sendingDelivery = React.useRef(false);
+    const [deliveryError, setDeliveryError] = useState("");
+    const [issuedInvoice, setIssuedInvoice] = useState<InvoiceDetailsResponse | null>(null);
+    const [issuedInvoiceState, setIssuedInvoiceState] = useState<"loading" | "loaded" | "error">("loading");
+    const [invoiceAttempt, setInvoiceAttempt] = useState(0);
+    const [deliveryChargeDraft, setDeliveryChargeDraft] = useState("");
+    const deliveredOrderId = order?.status === "COMPLETED" ? String(order.id) : undefined;
+    useEffect(() => {
+        if (!deliveredOrderId) return;
+        let active = true;
+        setIssuedInvoice(null);
+        setIssuedInvoiceState("loading");
+        findOrderInvoice(deliveredOrderId).then(invoice => {
+            if (active) { setIssuedInvoice(invoice); setIssuedInvoiceState("loaded"); }
+        }).catch(() => { if (active) setIssuedInvoiceState("error"); });
+        return () => { active = false; };
+    }, [deliveredOrderId, invoiceAttempt]);
+    const disableActions = order?.status !== "NEW" || (hasEditedOrder && !showEditedOrder);
+    async function openInvoice() {
+        if (sendingDelivery.current || order?.status !== "COMPLETED" || issuedInvoiceState !== "loaded") return;
+        if (issuedInvoice?.id) {
+            router.push({ pathname: "/(supplier)/(tabs)/invoiceDetails", params: { invoiceId: issuedInvoice.id } });
+            return;
+        }
+        const charge = parseDeliveryCharge(deliveryChargeDraft);
+        if (charge === null) {
+            setDeliveryError("Enter a non-negative delivery charge with up to two decimal places.");
+            return;
+        }
+        sendingDelivery.current = true;
+        setDelivering(true);
+        setDeliveryError("");
+        try {
+            const invoice = await generateOrderInvoice(order.supplierId, order.id, charge);
+            setIssuedInvoice(invoice);
+            router.push({ pathname: "/(supplier)/(tabs)/invoiceDetails", params: { invoiceId: invoice.id } });
+        } catch (error: any) {
+            setDeliveryError(error?.response?.data?.error || "Could not issue the invoice. Check again before retrying.");
+            setInvoiceAttempt(attempt => attempt + 1);
+        } finally {
+            sendingDelivery.current = false;
+            setDelivering(false);
+        }
+    }
+    async function deliver() {
+        if (sendingDelivery.current || order?.status !== "PROCESSING") return;
+        sendingDelivery.current = true;
+        setDelivering(true);
+        setDeliveryError("");
+        try {
+            const updated = await markOrderDelivered(order.id);
+            setOrder(updated);
+        } catch (error: any) {
+            setDeliveryError(error?.response?.data?.error || "Could not mark order delivered. Try again.");
+        } finally {
+            sendingDelivery.current = false;
+            setDelivering(false);
+        }
+    }
 
     
 
     const fetchOrderDetails = async () => {
+    setLoadError("");
     try {
         const res = await axiosInstance.get(
         `/api/orders/${orderId}`
         );
-
-        console.log("ORDER DETAILS");
-        console.log(res.data);
-        console.log(JSON.stringify(res.data, null, 2));
 
         setOrder(res.data);
 
@@ -55,7 +113,9 @@ export default function OrderDetails() {
 
         setHasEditedOrder(edited);
 
-        if (!edited) {
+        if (res.data.status === "PROCESSING" || res.data.status === "COMPLETED") {
+            setShowEditedOrder(true);
+        } else if (!edited) {
             setShowEditedOrder(false);
         }
 
@@ -65,7 +125,7 @@ export default function OrderDetails() {
             name: item.productName,
             requestedQuantity: String(item.requestedQuantity),
             fulfilledQuantity: String(
-                item.edited
+                item.edited || res.data.status === "PROCESSING" || res.data.status === "COMPLETED"
                     ? item.fulfilledQuantity
                     : item.requestedQuantity
             ),
@@ -74,49 +134,24 @@ export default function OrderDetails() {
             emoji: "📦",
         }))
         );
-    } catch (err) {
-        console.log(err);
+    } catch {
+        setOrder(null);
+        setLoadError("Could not load this order. Check your connection and sign-in.");
     } finally {
         setLoading(false);
     }
     };
 
     
-    const [items, setItems] = useState<any[]>([
-    {
-        id: 1,
-        name: "Roma Tomatoes",
-        emoji: "🍅",
-        quantity: "45",
-        price: "90",
-    },
-    {
-        id: 2,
-        name: "Red Onions",
-        emoji: "🧅",
-        quantity: "45",
-        price: "90",
-    },
-    {
-        id: 3,
-        name: "Roma Tomatoes",
-        emoji: "🍅",
-        quantity: "45",
-        price: "90",
-    },
-    ]);
-
-    const [originalItems, setOriginalItems] = useState(
-        items.map(item => ({ ...item }))
-    );
-
-    const [oldItems] = useState(
-        items.map(item => ({ ...item }))
-    );
+    const [items, setItems] = useState<any[]>([]);
+    const [originalItems, setOriginalItems] = useState<any[]>([]);
 
     useEffect(() => {
     if (orderId) {
         fetchOrderDetails();
+    } else {
+        setLoadError("No order selected.");
+        setLoading(false);
     }
     }, [orderId]);
 
@@ -134,8 +169,12 @@ export default function OrderDetails() {
     );
     }
 
-    console.log("ORDER STATE");
-    console.log(order);
+    if (!order) return (
+        <SafeAreaView style={{ flex: 1, padding: 24 }}>
+            <Text accessibilityRole="alert">{loadError || "Order unavailable."}</Text>
+            <TouchableOpacity accessibilityRole="button" onPress={() => router.back()}><Text>Go back</Text></TouchableOpacity>
+        </SafeAreaView>
+    );
     const oldSubtotal = order.items.reduce(
     (sum: number, item: any) =>
         sum + item.requestedQuantity * item.unitPrice,
@@ -153,24 +192,6 @@ export default function OrderDetails() {
   0
 );
 
-console.log("Toggle:", showEditedOrder);
-console.log("Items:", items);
-console.log("Calculated:", totalOrderItems);
-
-    console.log("showEditedOrder:", showEditedOrder);
-
-console.log(
-  "Requested:",
-  order.items.map((i: any) => i.requestedQuantity)
-);
-
-console.log(
-  "Fulfilled:",
-  order.items.map((i: any) => i.fulfilledQuantity)
-);
-
-console.log("Calculated Total:", totalOrderItems);
-
     const editedSubtotal = order.items.reduce(
     (sum: number, item: any) =>
         sum + item.fulfilledQuantity * item.unitPrice,
@@ -179,13 +200,9 @@ console.log("Calculated Total:", totalOrderItems);
 
 
 
-    const subtotal = showEditedOrder
-    ? editedSubtotal
-    : oldSubtotal;
-
-    const tax = subtotal * 0.05;
-
-    const grandTotal = subtotal + tax;
+    const subtotal = order.status === "PROCESSING" || order.status === "COMPLETED"
+        ? orderItemsTotal(order)
+        : showEditedOrder ? editedSubtotal : oldSubtotal;
 
     const orderDate = order?.orderDate
     ? new Date(order.orderDate)
@@ -545,7 +562,7 @@ console.log("Calculated Total:", totalOrderItems);
             {/* GAP */}
 
             <View style={{ height: 18 }} />
-            {hasEditedOrder && (
+            {order.status === "NEW" && hasEditedOrder && (
             <View
                 style={{
                     flexDirection: "row",
@@ -703,7 +720,7 @@ console.log("Calculated Total:", totalOrderItems);
                     fontSize: 16,
                 }}
                 >
-                {order?.retailerAddress ?? "-"}
+                {[order?.shopName, order?.retailerAddress].filter(Boolean).join(" · ") || "No saved delivery address"}
                 </Text>
             </View>
 
@@ -789,89 +806,11 @@ console.log("Calculated Total:", totalOrderItems);
                 }}
             />
 
-            {/* Price */}
-
-            <View
-                style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                marginBottom: 12,
-                }}
-            >
-                <Text
-                style={{
-                    fontSize: 18,
-                    color: "#555",
-                }}
-                >
-                Subtotal
-                </Text>
-
-                <Text
-                style={{
-                    fontSize: 18,
-                }}
-                >
-                ₹{subtotal.toLocaleString()}
-                </Text>
-            </View>
-
-            <View
-                style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                }}
-            >
-                <Text
-                style={{
-                    fontSize: 18,
-                    color: "#555",
-                }}
-                >
-                Tax (GST 5%)
-                </Text>
-
-                <Text
-                style={{
-                    fontSize: 18,
-                }}
-                >
-                ₹{tax.toLocaleString()}
-                </Text>
-            </View>
-
-            <View
-                style={{
-                borderTopWidth: 1,
-                borderColor: "#EEE",
-                marginVertical: 18,
-                }}
-            />
-
-            <View
-                style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                alignItems: "center",
-                }}
-            >
-                <Text
-                style={{
-                    fontSize: 22,
-                    fontWeight: "700",
-                }}
-                >
-                Grand Total
-                </Text>
-
-                <Text
-                style={{
-                    fontSize: 32,
-                    color: "#1F7A34",
-                    fontWeight: "800",
-                }}
-                >
-                ₹{grandTotal.toLocaleString()}
+            {/* Order amounts come from the order lines; invoice delivery is shown separately. */}
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <Text style={{ fontSize: 18, fontWeight: "700", color: "#555" }}>Items total</Text>
+                <Text style={{ fontSize: 24, fontWeight: "800", color: "#1F7A34" }}>
+                    {formatOrderItemsTotal(subtotal)}
                 </Text>
             </View>
             </View>
@@ -915,7 +854,7 @@ console.log("Calculated Total:", totalOrderItems);
             {isEditing ? "Edit Item Details" : "Order Items"}
             </Text>
 
-            {!isEditing && (
+            {!isEditing && order.status === "NEW" && (
 
             <TouchableOpacity
             disabled={hasEditedOrder && !showEditedOrder}
@@ -1304,6 +1243,43 @@ console.log("Calculated Total:", totalOrderItems);
 
             <>
             {/* Buttons Row */}
+            {!!deliveryError && <Text accessibilityRole="alert">{deliveryError}</Text>}
+            {order?.status === "PROCESSING" && (
+                <TouchableOpacity accessibilityRole="button" onPress={deliver} disabled={delivering}
+                    style={{backgroundColor:"#2E7D32",borderRadius:12,padding:16,alignItems:"center"}}>
+                    <Text style={{color:"white",fontWeight:"600"}}>{delivering ? "Saving…" : "Mark delivered"}</Text>
+                </TouchableOpacity>
+            )}
+            {order?.status === "COMPLETED" && (
+                <View style={{gap: 8}}>
+                    {issuedInvoiceState === "loading" ? <Text>Checking invoice…</Text> :
+                     issuedInvoiceState === "error" ? (
+                        <TouchableOpacity accessibilityRole="button" onPress={() => setInvoiceAttempt(attempt => attempt + 1)}>
+                            <Text accessibilityRole="alert">Could not check the invoice. Tap to retry.</Text>
+                        </TouchableOpacity>
+                     ) : (
+                        <>
+                            {!issuedInvoice && (
+                                <>
+                                    <Text>Delivery charge (optional, INR)</Text>
+                                    <TextInput accessibilityLabel="Delivery charge in rupees" keyboardType="decimal-pad"
+                                        placeholder="0.00" value={deliveryChargeDraft} onChangeText={setDeliveryChargeDraft}
+                                        editable={!delivering}
+                                        style={{ borderColor: "#CBD5CF", borderWidth: 1, borderRadius: 8, padding: 10 }} />
+                                    <Text>The retailer gets an in-app notification when you issue the invoice.</Text>
+                                </>
+                            )}
+                            <TouchableOpacity accessibilityRole="button" onPress={openInvoice} disabled={delivering}
+                                style={{backgroundColor:"#2E7D32",borderRadius:12,padding:16,alignItems:"center"}}>
+                                <Text style={{color:"white",fontWeight:"600"}}>
+                                    {delivering ? "Issuing invoice…" : issuedInvoice ? "View issued invoice" : "Issue invoice"}
+                                </Text>
+                            </TouchableOpacity>
+                        </>
+                     )}
+                </View>
+            )}
+            {order?.status === "NEW" && (
             
 
             <TouchableOpacity
@@ -1327,33 +1303,7 @@ console.log("Calculated Total:", totalOrderItems);
                 </Text>
             </TouchableOpacity>
 
-            <View style={{height:14}} />
-
-            <TouchableOpacity
-            disabled={disableActions}
-            style={{
-            backgroundColor:
-            !disableActions
-                ? "#E8F5E9"
-                : "#F3F4F6",
-            borderRadius:12,
-            paddingVertical:18,
-            alignItems:"center",
-            }}
-            >
-            <Text
-            style={{
-            color:
-            !disableActions
-                ? "#1F7A34"
-                : "#9CA3AF",
-            fontWeight:"600",
-            fontSize:17,
-            }}
-            >
-            Fulfill Order & Reschedule delivery
-            </Text>
-            </TouchableOpacity>
+            )}
 
             </>
 

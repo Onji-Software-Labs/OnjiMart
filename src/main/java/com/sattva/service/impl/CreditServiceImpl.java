@@ -2,6 +2,8 @@ package com.sattva.service.impl;
 
 import com.sattva.dto.CreditAccountDTO;
 import com.sattva.exception.ResourceNotFoundException;
+import com.sattva.exception.ConflictException;
+import com.sattva.exception.InvalidInputException;
 import com.sattva.model.*;
 import com.sattva.repository.CreditRepository;
 import com.sattva.repository.RetailerRepository;
@@ -35,11 +37,8 @@ public class CreditServiceImpl implements CreditService {
     @Transactional
     public List<CreditAccountDTO> getCreditListForSupplier(String supplierId,  String status) {
 
-        Supplier supplier = supplierRepository.findById(supplierId)
-                .orElseThrow(() -> new ResourceNotFoundException("Supplier not found with id: " + supplierId));
-
-        if(status == null || status.isEmpty()) {
-            throw new IllegalArgumentException("No status provided");
+        if (!List.of("NEW", "ONGOING", "DECLINED").contains(status)) {
+            throw new InvalidInputException("Unknown credit status.");
         }
 
         List<CreditAccount> creditListForSupplier = creditRepository.findBySupplierIdAndStatus(supplierId, status);
@@ -52,24 +51,25 @@ public class CreditServiceImpl implements CreditService {
     @Override
     @Transactional
     public CreditAccountDTO createCreditAccount(CreditAccountDTO creditAccountDTO) {
-        Retailer retailer = retailerRepository.findById(creditAccountDTO.getRetailerId())
+        if (creditAccountDTO.getSupplierId() == null || creditAccountDTO.getSupplierId().isBlank()) {
+            throw new InvalidInputException("Choose a supplier.");
+        }
+        Retailer retailer = retailerRepository.findForUpdate(creditAccountDTO.getRetailerId())
                 .orElseThrow(() -> new ResourceNotFoundException("Retailer not found with id: " + creditAccountDTO.getRetailerId()));
 
         Supplier supplier = supplierRepository.findById(creditAccountDTO.getSupplierId())
                 .orElseThrow(() -> new ResourceNotFoundException("Supplier not found with id: " + creditAccountDTO.getSupplierId()));
 
+        var existing = creditRepository.findFirstByRetailer_IdAndSupplier_IdOrderByCreatedAtDesc(retailer.getId(), supplier.getId());
+        if (existing.isPresent()) return convertToCreditAccountDTO(existing.get());
+
         CreditAccount creditAccount = new CreditAccount();
         creditAccount.setSupplier(supplier);
         creditAccount.setRetailer(retailer);
-        creditAccount.setRetailerName(creditAccountDTO.getRetailerName());
-        creditAccount.setRetailerAddress(creditAccountDTO.getRetailerAddress());
-        creditAccount.setStatus(creditAccountDTO.getStatus());
-        creditAccount.setReliability(creditAccountDTO.getReliability());
-        creditAccount.setTotalOwed(creditAccountDTO.getTotalOwed());
-        creditAccount.setRepaymentScore(creditAccountDTO.getRepaymentScore());
-        creditAccount.setDurationOfMonths(creditAccountDTO.getDurationOfMonths());
-        creditAccount.setTotalInstallments(creditAccountDTO.getTotalInstallments());
-        creditAccount.setTotalPaid(creditAccountDTO.getTotalPaid());
+        creditAccount.setRetailerName(retailer.getUser().getFullName());
+        creditAccount.setStatus("NEW");
+        creditAccount.setTotalOwed(0.0);
+        creditAccount.setTotalPaid(0.0);
         creditAccount.setCreatedAt(LocalDateTime.now());
         creditAccount.setUpdatedAt(LocalDateTime.now());
 
@@ -82,11 +82,11 @@ public class CreditServiceImpl implements CreditService {
     @Transactional
     public CreditAccountDTO acceptCreditAccount(String supplierId, String creditAccountId) {
 
-        CreditAccount existingCreditAccount = creditRepository.findByIdAndSupplierId(creditAccountId, supplierId)
+        CreditAccount existingCreditAccount = creditRepository.findByIdAndSupplier_Id(creditAccountId, supplierId)
                 .orElseThrow(() -> new ResourceNotFoundException("Credit account " + creditAccountId + " not found for supplier " + supplierId));
 
         if(!existingCreditAccount.getStatus().equals("NEW")) {
-            throw new IllegalArgumentException("Only NEW accounts can be accepted");
+            throw new ConflictException("This request already has a decision.");
         }
 
         existingCreditAccount.setStatus("ONGOING");
@@ -101,11 +101,11 @@ public class CreditServiceImpl implements CreditService {
     @Transactional
     public CreditAccountDTO declineCreditAccount(String supplierId, String creditAccountId) {
 
-        CreditAccount existingCreditAccount = creditRepository.findByIdAndSupplierId(creditAccountId, supplierId)
+        CreditAccount existingCreditAccount = creditRepository.findByIdAndSupplier_Id(creditAccountId, supplierId)
                 .orElseThrow(() -> new ResourceNotFoundException("Credit account " + creditAccountId + " not found for supplier " + supplierId));
 
         if(!existingCreditAccount.getStatus().equals("NEW")) {
-            throw new IllegalArgumentException("Only NEW accounts can be accepted");
+            throw new ConflictException("This request already has a decision.");
         }
 
         existingCreditAccount.setStatus("DECLINED");
@@ -114,6 +114,20 @@ public class CreditServiceImpl implements CreditService {
         creditRepository.save(existingCreditAccount);
 
         return convertToCreditAccountDTO(existingCreditAccount);
+    }
+
+    @Override
+    @Transactional
+    public CreditAccountDTO getForSupplier(String supplierId, String creditId) {
+        return creditRepository.findByIdAndSupplier_Id(creditId, supplierId).map(this::convertToCreditAccountDTO)
+                .orElseThrow(() -> new ResourceNotFoundException("Credit request not found."));
+    }
+
+    @Override
+    @Transactional
+    public CreditAccountDTO getForRetailer(String retailerId, String supplierId) {
+        return creditRepository.findFirstByRetailer_IdAndSupplier_IdOrderByCreatedAtDesc(retailerId, supplierId)
+                .map(this::convertToCreditAccountDTO).orElse(null);
     }
 
     private CreditAccountDTO convertToCreditAccountDTO(CreditAccount creditAccount) {

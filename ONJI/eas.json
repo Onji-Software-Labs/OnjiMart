@@ -9,9 +9,6 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
-      },
-      "ios": {
-        // "simulator": true
       }
     },
     "production": {
@@ -20,6 +17,16 @@
       },
       "ios": {
         "autoIncrement": true
+      }
+    },
+    "android-qa": {
+      "distribution": "internal",
+      "environment": "preview",
+      "env": {
+        "ONJI_ANDROID_QA": "1"
+      },
+      "android": {
+        "buildType": "apk"
       }
     }
   },

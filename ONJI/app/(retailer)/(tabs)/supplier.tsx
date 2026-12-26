@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Text,
@@ -128,7 +129,7 @@ const fetchUnconnectedSuppliers = useCallback(async () => {
 
     const statusEntries = await Promise.all(
       unique.map(async (s) => {
-        const status = await getConnectionStatus(s.id);
+        const status = await getConnectionStatus(s.id).catch((): ConnectionStatus => "UNKNOWN");
         return { id: s.id, status };
       })
     );
@@ -269,30 +270,11 @@ const handleTabSwitch = (tab: 'find' | 'my') => {
     selectedFilters.length > 0 ||
     selectedQuantity !== '';
 
-  const handleConnect = async (id: string) => {
-    const current = connectionStatuses[id] ?? 'NONE';
-    try {
-      const retailerId = await secureStorage.getItem('userId');
-      if (current === 'NONE' || current === 'REJECTED' || current==='CANCELLED') {
-        await axiosInstance.post('/api/connections/connect', null, {
-          params: { retailerId, supplierId: id, initiatedBy: 'RETAILER' },
-        });
-        // ✅ update map immediately so both lists update
-        setConnectionStatuses((prev) => ({ ...prev, [id]: 'PENDING' }));
-      } else if (current === 'PENDING') {
-        await axiosInstance.delete('/api/connections/cancel', {
-          params: { retailerId, supplierId: id },
-        });
-        setConnectionStatuses((prev) => ({ ...prev, [id]: 'NONE' }));
-      } else if (current === 'RECEIVED_PENDING') {
-        await axiosInstance.post('/api/connections/accept', null, {
-          params: { retailerId, supplierId: id },
-        });
-        setConnectionStatuses((prev) => ({ ...prev, [id]: 'ACCEPTED' }));
-      }
-    } catch (err) {
-      console.log('Connection error:', err);
-    }
+  const handleConnect = (id: string) => {
+    const entry = [...suppliers, ...mySuppliers].find(item => item.id === id);
+    setIsFavouriteModalVisible(false);
+    router.push({ pathname: '/(retailer)/connectScreen',
+      params: { supplierId: id, businessId: entry?.businessId ?? '' } });
   };
 const handleToggleFav = async (id: string) => {
   const supplierId = String(id);
@@ -450,7 +432,7 @@ const filteredSuppliers = activeList.filter(
             return (
               <NewSupplierCard
                 supplier={item}
-                connectionStatus={connectionStatuses[item.id] ?? 'NONE'}
+                connectionStatus={connectionStatuses[item.id] ?? 'UNKNOWN'}
                 isFavourite={favouriteIds.includes(String(item.id))}
                 onConnect={handleConnect}
                 onToggleFavourite={handleToggleFav}

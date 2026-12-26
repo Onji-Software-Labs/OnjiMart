@@ -1,10 +1,10 @@
 import axiosInstance from './axiosConfig';
-export const submitOrder = async (cartId: string,date: string,time: string) => {
+export const submitOrder = async (cartId: string, deliveryDate: string, deliveryTimeSlot: string) => {
   try {
     const res = await axiosInstance.post(`/api/orders/submit`, {
-      cartId: cartId,
-      date: date,
-      time: time
+      cartId,
+      deliveryDate,
+      deliveryTimeSlot
     });
     return res.data;
   } catch (error: any) {
@@ -63,3 +63,12 @@ export const getOrderDetails = async (orderId: string) => {
     throw error;
   }
 };
+export async function markOrderDelivered(orderId: string) {
+  const response = await axiosInstance.put('/api/orders/' + encodeURIComponent(orderId) + '/deliver');
+  return response.data;
+}
+
+export async function cancelOrder(orderId: string) {
+  const response = await axiosInstance.put('/api/orders/' + encodeURIComponent(orderId) + '/cancel');
+  return response.data;
+}
