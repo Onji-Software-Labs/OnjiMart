@@ -266,13 +266,11 @@ public class OrderServiceImpl implements OrderService {
                 .mapToDouble(OrderItem::getTotalPrice)
                 .sum();
 
-        double taxAmount = subtotal * 0.05; // GST 5%
-
-        double grandTotal = subtotal + taxAmount;
-
+        // This is the value of the order lines. No order tax policy is configured.
+        // Delivery charges, when entered, are recorded separately on issuance.
         dto.setSubtotal(subtotal);
-        dto.setTaxAmount(taxAmount);
-        dto.setGrandTotal(grandTotal);
+        dto.setTaxAmount(null);
+        dto.setGrandTotal(subtotal);
 
 
         return dto;

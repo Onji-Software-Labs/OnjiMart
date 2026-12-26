@@ -17,7 +17,7 @@ import com.sattva.model.*;
 import com.sattva.service.CartService;
 import com.sattva.service.OrderService;
 import com.sattva.service.InvoiceService;
-import com.sattva.service.CreditService;
+
 import com.sattva.dto.CreditAccountDTO;
 import com.sattva.exception.ConflictException;
 import com.sattva.service.ProductService;
@@ -49,7 +49,7 @@ class LocalOrderIntegrationTest {
     @Autowired org.springframework.test.web.servlet.MockMvc mvc;
     @Autowired com.sattva.security.JwtHelper jwt;
     @Autowired com.fasterxml.jackson.databind.ObjectMapper json;
-    @Autowired CreditService credits;
+
     @Autowired com.sattva.service.impl.ConnectionService connections;
 
     @Test
@@ -123,6 +123,11 @@ class LocalOrderIntegrationTest {
         String supplierToken = "Bearer " + jwt.generateToken(supplierUser.getPhoneNumber(), supplierId, "phoneNumber");
         String orderId = submitThroughApi(request, retailerId, retailerToken, supplierToken);
         assertEquals(6, products.getProductById(product.getProductId()).getStockQuantity());
+        mvc.perform(get("/api/orders/{id}", orderId).header("Authorization", retailerToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.subtotal").value(120.0))
+                .andExpect(jsonPath("$.grandTotal").value(120.0)).andExpect(jsonPath("$.taxAmount").doesNotExist());
+        mvc.perform(get("/api/invoices/order/{id}", orderId).header("Authorization", retailerToken))
+                .andExpect(status().isNoContent());
         var issue = mvc.perform(post("/api/invoices/generate")
                         .header("Authorization", supplierToken).param("supplierId", supplierId)
                         .param("orderId", orderId).param("deliveryCharge", "30"))
@@ -149,6 +154,14 @@ class LocalOrderIntegrationTest {
                 .andExpect(jsonPath("$.id").value(invoice.getId()))
                 .andExpect(jsonPath("$.totalPrice").value(150.0));
         assertInvoiceAmounts(invoices.viewInvoice(invoice.getId(), supplierId));
+        mvc.perform(get("/api/invoices/order/{id}", orderId).header("Authorization", retailerToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(invoiceId))
+                .andExpect(jsonPath("$.deliveryCharge").value(30.0)).andExpect(jsonPath("$.totalPrice").value(150.0));
+        mvc.perform(get("/api/invoices/order/{id}", orderId).header("Authorization", supplierToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(invoiceId));
+        mvc.perform(get("/api/invoices/order/{id}", orderId))
+                .andExpect(status().isUnauthorized());
+        assertThrows(ForbiddenException.class, () -> invoices.findInvoiceForOrder(orderId, "unrelated"));
         var retailerInvoices = invoices.getInvoicesForRetailer(retailerId);
         var supplierInvoices = invoices.getInvoicesForSupplier(supplierId);
         assertEquals(1, retailerInvoices.size());
@@ -162,20 +175,39 @@ class LocalOrderIntegrationTest {
         var secondCart = carts.addProductToCart(shop.getId(), supplier.getId(), product.getProductId(), 2);
         request.setCartId(secondCart.getId());
         var ordered = orders.createOrderFromCart(request, retailer.getId());
-        assertEquals(OrderStatus.CANCELLED, orders.cancelOrder(ordered.getId(), retailer.getId()).getStatus());
-        assertEquals(OrderStatus.CANCELLED, orders.cancelOrder(ordered.getId(), retailer.getId()).getStatus());
+        for (int retry = 0; retry < 2; retry++) {
+            mvc.perform(put("/api/orders/{id}/cancel", ordered.getId()).header("Authorization", retailerToken))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+        }
+        mvc.perform(get("/api/orders/{id}", ordered.getId()).header("Authorization", retailerToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
         assertEquals(6, products.getProductById(product.getProductId()).getStockQuantity());
-        var creditRequest = CreditAccountDTO.builder().retailerId(retailer.getId()).supplierId(supplier.getId())
+
+        var creditRequest = CreditAccountDTO.builder().retailerId("ignored-from-body").supplierId(supplierId)
                 .status("ONGOING").totalOwed(9999.0).build();
-        var pending = credits.createCreditAccount(creditRequest);
-        assertEquals("NEW", pending.getStatus());
-        assertEquals(0.0, pending.getTotalOwed());
-        assertEquals(pending.getId(), credits.createCreditAccount(creditRequest).getId());
-        assertEquals(pending.getId(), credits.getCreditListForSupplier(supplier.getId(), "NEW").get(0).getId());
-        assertEquals("ONGOING", credits.acceptCreditAccount(supplier.getId(), pending.getId()).getStatus());
-        assertEquals("ONGOING", credits.getForRetailer(retailer.getId(), supplier.getId()).getStatus());
-        assertThrows(com.sattva.exception.ResourceNotFoundException.class, () -> credits.getForSupplier("different-supplier", pending.getId()));
-        assertThrows(ConflictException.class, () -> credits.declineCreditAccount(supplier.getId(), pending.getId()));
+        String creditPayload = json.writeValueAsString(creditRequest);
+        var creditJson = mvc.perform(post("/api/credit/submit").header("Authorization", retailerToken)
+                        .contentType("application/json").content(creditPayload))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("NEW"))
+                .andExpect(jsonPath("$.retailerId").value(retailerId))
+                .andExpect(jsonPath("$.totalOwed").value(0.0)).andReturn().getResponse().getContentAsString();
+        String creditId = json.readTree(creditJson).get("id").asText();
+        mvc.perform(post("/api/credit/submit").header("Authorization", retailerToken)
+                        .contentType("application/json").content(creditPayload))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(creditId));
+        mvc.perform(get("/api/credit/{supplier}/NEW", supplierId).header("Authorization", supplierToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(creditId));
+        mvc.perform(post("/api/credit/{supplier}/{id}/accept", supplierId, creditId)
+                        .header("Authorization", retailerToken)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/credit/{supplier}/{id}/accept", supplierId, creditId)
+                        .header("Authorization", supplierToken)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ONGOING")).andExpect(jsonPath("$.totalPaid").value(0.0));
+        mvc.perform(get("/api/credit/retailer/{retailer}/supplier/{supplier}", retailerId, supplierId)
+                        .header("Authorization", retailerToken)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ONGOING")).andExpect(jsonPath("$.totalOwed").value(0.0));
+        mvc.perform(post("/api/credit/{supplier}/{id}/decline", supplierId, creditId)
+                        .header("Authorization", supplierToken)).andExpect(status().isConflict());
         assertThrows(ConflictException.class, () -> orders.cancelOrder(orderId, retailer.getId()));
         assertThrows(ForbiddenException.class, () -> invoices.viewInvoice(invoice.getId(), "unrelated"));
         assertThrows(ForbiddenException.class, () -> orders.getOrderById(orderId, "unrelated"));

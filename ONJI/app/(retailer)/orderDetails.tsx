@@ -10,6 +10,8 @@ import {
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { findOrderInvoice, type InvoiceDetailsResponse } from '@/lib/api/invoice';
+import { formatOrderItemsTotal, orderItemsTotal } from '@/lib/orderPresentation';
 import { getOrderDetails, cancelOrder } from '@/lib/api/order';
 import { getRetailerCredit, submitCredit, type CreditRequest } from '@/lib/api/credit';
 
@@ -49,7 +51,7 @@ type OrderAPI = {
   retailerAddress: string;
   totalOrderItems: number;
   subtotal: number;
-  taxAmount: number;
+  taxAmount: number | null;
   grandTotal: number;
   completed: boolean;
 };
@@ -104,6 +106,22 @@ export default function OrderDetailsScreen() {
   const [saving, setSaving] = useState(false);
   const cancelling = useRef(false);
   const [credit, setCredit] = useState<CreditRequest | null>(null);
+  const [invoice, setInvoice] = useState<InvoiceDetailsResponse | null>(null);
+  const [invoiceState, setInvoiceState] = useState<"loading" | "ready" | "pending" | "error">("loading");
+  const [invoiceAttempt, setInvoiceAttempt] = useState(0);
+  const deliveredOrderId = order?.status === "COMPLETED" ? order.id : undefined;
+  useEffect(() => {
+    if (!deliveredOrderId) return;
+    let active = true;
+    setInvoice(null);
+    setInvoiceState("loading");
+    findOrderInvoice(deliveredOrderId).then(result => {
+      if (!active) return;
+      setInvoice(result);
+      setInvoiceState(result ? "ready" : "pending");
+    }).catch(() => { if (active) setInvoiceState("error"); });
+    return () => { active = false; };
+  }, [deliveredOrderId, invoiceAttempt]);
   const [creditLoaded, setCreditLoaded] = useState(false);
   useEffect(() => {
     if (!order || order.status !== "COMPLETED") return;
@@ -140,7 +158,11 @@ export default function OrderDetailsScreen() {
   }
 
   const loadOrder = useCallback(async () => {
-    if (!orderId) return;
+    if (!orderId) {
+      setError("No order selected.");
+      setLoading(false);
+      return;
+    }
     try {
       setError(null);
       const data = await getOrderDetails(orderId);
@@ -247,22 +269,8 @@ export default function OrderDetailsScreen() {
         </View>
 
         {/* Nudge supplier */}
-        <View style={styles.nudgeCard}>
-          <Ionicons
-            name="location-outline"
-            size={18}
-            color="#1B8A4B"
-            style={{ marginRight: 8 }}
-          />
-          <Text style={styles.nudgeText}>
-            Remind {order.supplierName || 'the supplier'} to check order
-          </Text>
-          <TouchableOpacity style={styles.nudgeButton} activeOpacity={0.8}>
-            <Text style={styles.nudgeButtonText}>Nudge</Text>
-          </TouchableOpacity>
-        </View>
         {/* Ordered items */}
-        <Text style={styles.sectionTitle}>Requested Ordered Items</Text>
+        <Text style={styles.sectionTitle}>Order items</Text>
         <View style={styles.itemsCard}>
           {order.items.map((item, index) => (
             <View
@@ -278,31 +286,44 @@ export default function OrderDetailsScreen() {
               <View style={styles.itemInfo}>
                 <Text style={styles.itemName}>{item.productName}</Text>
                 <Text style={styles.itemMeta}>
-                  {item.requestedQuantity} x ₹{item.unitPrice}/unit
+                  {item.requestedQuantity} requested
+                  {order.status === "PROCESSING" || order.status === "COMPLETED" ? " · " + item.fulfilledQuantity + " fulfilled" : ""}
+                  {" · " + formatOrderItemsTotal(item.unitPrice) + "/unit"}
                   {item.backordered ? '  ·  backordered' : ''}
                 </Text>
               </View>
               <Text style={styles.itemPrice}>
-                ₹{item.totalPrice.toLocaleString('en-IN')}
+                {formatOrderItemsTotal(item.totalPrice)}
               </Text>
             </View>
           ))}
         </View>
 
-        {/* Payment note */}
-        <View style={styles.paymentNote}>
-          <Ionicons
-            name="information-circle-outline"
-            size={16}
-            color="#1B8A4B"
-            style={{ marginRight: 6, marginTop: 1 }}
-          />
-          <Text style={styles.paymentNoteText}>
-            Mode of Payment Requested. Pay Now if Online, Option Available
-            Once Order Has Been Approved
-          </Text>
-        </View>
-
+        {order.status !== "CANCELLED" && (
+          <View style={styles.paymentNote}>
+            <Text style={styles.paymentNoteText}>Items total: {formatOrderItemsTotal(orderItemsTotal(order))}</Text>
+          </View>
+        )}
+        {order.status === "COMPLETED" && (
+          <View style={{ padding: 16, gap: 8 }}>
+            {invoice?.id && invoiceState === "ready" ? (
+              <TouchableOpacity accessibilityRole="button" onPress={() => router.push({
+                pathname: "/(retailer)/(tabs)/invoiceDetails", params: { invoiceId: invoice.id },
+              })}>
+                <Text style={{ color: "#15803D", fontWeight: "700" }}>View invoice · {formatOrderItemsTotal(invoice.totalPrice)}</Text>
+              </TouchableOpacity>
+            ) : invoiceState === "loading" ? <Text>Checking invoice…</Text> : (
+              <>
+                <Text accessibilityRole={invoiceState === "error" ? "alert" : undefined}>
+                  {invoiceState === "error" ? "Could not check the invoice." : "The supplier hasn’t issued an invoice yet."}
+                </Text>
+                <TouchableOpacity accessibilityRole="button" onPress={() => setInvoiceAttempt(n => n + 1)}>
+                  <Text style={{ color: "#15803D" }}>Check for invoice</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+        )}
         {!!actionError && <Text accessibilityRole="alert">{actionError}</Text>}
         {order.status === "COMPLETED" && creditLoaded && (
           <View style={{padding:16}}>

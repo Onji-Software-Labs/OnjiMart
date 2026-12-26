@@ -43,6 +43,13 @@ public class InvoiceController {
         return ResponseEntity.ok(invoices);
     }
 
+    @GetMapping("/order/{orderId}")
+    public ResponseEntity<InvoiceDTO> getInvoiceForOrder(@PathVariable String orderId) {
+        return invoiceService.findInvoiceForOrder(orderId, SecurityUtil.requireUserId())
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
     // Endpoint to view a specific invoice
     @GetMapping("/{invoiceId}")
     public ResponseEntity<InvoiceDTO> viewInvoice(@PathVariable String invoiceId) {

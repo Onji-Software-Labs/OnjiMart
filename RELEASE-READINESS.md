@@ -35,3 +35,16 @@ Run the frontend TypeScript check and Expo web export. Run the backend OtpChalle
 - Verify two shops under one retailer: checkout reads the cart for the shop it was opened from, not the last shop selected in app storage. Cart routes check shop ownership before returning addresses or applying edits.
 - A quantity edit must be saved before order submission. A failed save leaves checkout open with a retry message; it does not submit the order. The resulting retailer and supplier order views display the order shop.
 - Delivery dates and times are requests, not verified supplier availability. The address is read from the order's linked shop; a historical address snapshot and an in-checkout shop switch are not included.
+
+## Order history and invoice checks
+
+- Retailer order history separates active, delivered and cancelled orders. It reflects the actual order state, and supports supplier or order ID search and date filters.
+- Both roles show the items total from order data. Order views do not apply an assumed GST rate. A supplier can issue an invoice after delivery with an optional delivery charge. The retailer gets one in-app notice and can open the same invoice from the delivered order. The app does not collect payments.
+- Synthetic regression: seven units requested at ₹20, six fulfilled, then ₹30 delivery. Both roles see ₹120 in items and a ₹150 issued invoice. Reopening or retrying issuance must return the same invoice. Cancelling before confirmation must not change stock.
+- The invoice-for-order API returns no invoice until issuance, and then returns the existing invoice only to the retailer or supplier on that order. The authenticated MySQL regression also checks credit submission, approval and rejected decision changes without money movement.
+- Run both presentation tests: node --test ONJI/scripts/order-presentation.test.mjs ONJI/scripts/invoice-document.test.mjs.
+
+## Mobile build handoff
+
+- Build from the feature branch only for private testing. The app and staging API must both include the latest branch; the invoice lookup is new. Validate Android and iOS on devices before treating the branch as release-ready.
+- Use only synthetic staging accounts and a separate database. Real delivery, money movement, GST configuration and WhatsApp are not part of these local tests.

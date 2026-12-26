@@ -171,6 +171,18 @@ public class InvoiceServiceImpl implements InvoiceService {
 
     @Override
     @Transactional
+    public java.util.Optional<InvoiceDTO> findInvoiceForOrder(String orderId, String actorId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
+        if (actorId == null || !(actorId.equals(order.getRetailer().getId())
+                || actorId.equals(order.getSupplier().getId()))) {
+            throw new ForbiddenException("You can only view invoices for your own orders.");
+        }
+        return invoiceRepository.findForOrder(orderId).stream().findFirst().map(this::toDTO);
+    }
+
+    @Override
+    @Transactional
     public List<InvoiceDTO> getInvoicesForRetailer(String retailerId) {
         List<Invoice> invoices = invoiceRepository.findByRetailer_Id(retailerId);
 

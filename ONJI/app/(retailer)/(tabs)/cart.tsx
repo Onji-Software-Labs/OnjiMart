@@ -31,6 +31,7 @@ import { useLocalSearchParams } from "expo-router";
 import { getCartByShopId, ICartDTO } from "@/lib/api/cart";
 
 import { useRouter } from "expo-router";
+import { findOrders, formatOrderItemsTotal, orderItemsTotal, orderPeriods, orderState, type OrderBucket, type OrderPeriod } from "@/lib/orderPresentation";
 
 
 
@@ -77,10 +78,12 @@ interface Order {
   id: string;
   supplierName: string;
   avatarUri: any;
-  totalOrdersCompleted: number;
+  itemCount: number;
   amount: string;
   latestOrderId: string;
-  status: "active" | "delivered";
+  status: OrderBucket;
+  statusLabel: string;
+  orderTime: number;
   date: string;
   time: string;
   previousOrders: PreviousOrder[];
@@ -94,72 +97,16 @@ const PLACEHOLDER_AVATAR = require("../../../assets/images/3davatar.png");
 // DUMMY DATA
 // ─────────────────────────────────────────────────────────────
 
-// const dummyOrders: Order[] = [
-//   {
-//     id: "1",
-//     supplierName: "Harvest Ledger Sourcing",
-//     avatarUri: PLACEHOLDER_AVATAR,
-//     totalOrdersCompleted: 3,
-//     amount: "$1,240.00",
-//     latestOrderId: "#HL-99284",
-//     status: "active",
-//     date: "Oct 24, 2023",
-//     time: "09:45 AM",
-//     previousOrders: [
-//       { orderId: "#HL-99283", date: "Oct 24, 2023", time: "09:45 AM", amount: "$1,240.00" },
-//       { orderId: "#HL-99282", date: "Oct 24, 2023", time: "09:45 AM", amount: "$1,240.00" },
-//       { orderId: "#HL-99281", date: "Oct 24, 2023", time: "09:45 AM", amount: "$1,240.00" },
-//       { orderId: "#HL-99280", date: "Oct 24, 2023", time: "09:45 AM", amount: "$1,240.00" },
-//     ],
-//   },
-//   {
-//     id: "2",
-//     supplierName: "Harvest Ledger Sourcing",
-//     avatarUri: PLACEHOLDER_AVATAR,
-//     totalOrdersCompleted: 3,
-//     amount: "$1,240.00",
-//     latestOrderId: "#HL-99284",
-//     status: "active",
-//     date: "Oct 24, 2023",
-//     time: "09:45 AM",
-//     previousOrders: [
-//       { orderId: "#HL-99280", date: "Oct 24, 2023", time: "09:45 AM", amount: "$980.00" },
-//     ],
-//   },
-//   {
-//     id: "3",
-//     supplierName: "Harvest Ledger Sourcing",
-//     avatarUri: PLACEHOLDER_AVATAR,
-//     totalOrdersCompleted: 5,
-//     amount: "$2,100.00",
-//     latestOrderId: "#HL-88102",
-//     status: "delivered",
-//     date: "Oct 20, 2023",
-//     time: "11:00 AM",
-//     previousOrders: [
-//       { orderId: "#HL-88101", date: "Oct 18, 2023", time: "10:30 AM", amount: "$1,500.00" },
-//       { orderId: "#HL-88100", date: "Oct 15, 2023", time: "08:00 AM", amount: "$900.00" },
-//     ],
-//   },
-//   {
-//     id: "4",
-//     supplierName: "Harvest Ledger Sourcing",
-//     avatarUri: PLACEHOLDER_AVATAR,
-//     totalOrdersCompleted: 2,
-//     amount: "$750.00",
-//     latestOrderId: "#HL-77021",
-//     status: "delivered",
-//     date: "Oct 12, 2023",
-//     time: "02:15 PM",
-//     previousOrders: [],
-//   },
-// ];
 
 // ─────────────────────────────────────────────────────────────
 // TYPES
 // ─────────────────────────────────────────────────────────────
 
-type FilterChip = "This week" | "Recent" | "This Month" | "Custom Date";
+const orderTabs = [
+  { value: "active", label: "Active" },
+  { value: "delivered", label: "Delivered" },
+  { value: "cancelled", label: "Cancelled" },
+] as const;
 
 // ─────────────────────────────────────────────────────────────
 // MAIN SCREEN
@@ -168,7 +115,7 @@ type FilterChip = "This week" | "Recent" | "This Month" | "Custom Date";
 export default function CartScreen() {
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const [activeTab, setActiveTab] = useState<"cart" | "orders">("cart");
-  const [orderStatusTab, setOrderStatusTab] = useState<"active" | "delivered">("active");
+  const [orderStatusTab, setOrderStatusTab] = useState<OrderBucket>("active");
   const [cartData, setCartData] = useState<SupplierCart[]>([]);
 // ─── inside the component ───
 const router = useRouter();
@@ -183,12 +130,10 @@ const [ordersLoading, setOrdersLoading] = useState(false);
 const [ordersError, setOrdersError] = useState<string | null>(null);
 
   const [expandedOrders, setExpandedOrders] = useState<Set<string>>(new Set());
-  const [activeChip, setActiveChip] = useState<FilterChip | null>(null);
+  const [activeChip, setActiveChip] = useState<OrderPeriod | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
-const filteredOrders = ordersData.filter(
-  (item) => item.status === orderStatusTab
-);
+const filteredOrders = findOrders(ordersData, orderStatusTab, searchQuery, activeChip);
 
   const [cartLoading, setCartLoading] = useState(false);
   const [cartError, setCartError] = useState<string | null>(null);
@@ -279,12 +224,6 @@ const fetchOrders = useCallback(async () => {
 
     const retailerId = await secureStorage.getItem("userId");
     
-    //ID for testing
-    //const retailerId = "769814f3-7a8a-43f3-b5e8-7892212da0cc";
-    
-    console.log("CALLING ORDERS API...");
-    console.log("Retailer ID:", retailerId);
-
     if (!retailerId) {
       setOrdersData([]);
       return;
@@ -294,73 +233,44 @@ const fetchOrders = useCallback(async () => {
       `/api/orders/retailer/${retailerId}`
     );
 
-    //console.log("Orders response:", response.data);
-    console.log(
-  "Orders response:",
-  JSON.stringify(response.data, null, 2)
-);
 
     const data = Array.isArray(response.data)
       ? response.data
       : [];
 
-    const formattedOrders: Order[] = data.map((order: any) => ({
-      id: order.id,
-      supplierName: order.supplierName ?? "Supplier",
-      avatarUri: PLACEHOLDER_AVATAR,
-
-      totalOrdersCompleted: order.items?.length ?? 0,
-
-      amount: `₹${
-        order.items?.reduce(
-          (sum: number, item: any) => sum + (item.totalPrice ?? 0),
-          0
-        ) ?? 0
-      }`,
-
-      latestOrderId: `#${order.id.slice(0, 8)}`,
-
-      status: order.completed === true
-        ? "delivered"
-        : "active",
-
-      date: new Date(order.orderDate).toLocaleDateString(),
-
-      time: new Date(order.orderDate).toLocaleTimeString(),
-
-      previousOrders: [],
-    }));
+    const formattedOrders: Order[] = data.map((order: any) => {
+      const state = orderState(order.status, order.completed);
+      const when = new Date(order.orderDate);
+      const validDate = Number.isFinite(when.getTime());
+      return {
+        id: order.id,
+        supplierName: order.supplierName ?? "Supplier",
+        avatarUri: PLACEHOLDER_AVATAR,
+        itemCount: order.items?.length ?? 0,
+        amount: formatOrderItemsTotal(orderItemsTotal(order)),
+        latestOrderId: "#" + order.id.slice(0, 8),
+        status: state.bucket,
+        statusLabel: state.label,
+        orderTime: when.getTime(),
+        date: validDate ? when.toLocaleDateString() : "",
+        time: validDate ? when.toLocaleTimeString() : "",
+        previousOrders: [],
+      };
+    });
 
     setOrdersData(formattedOrders);
 
-  } catch (err: any) {
-    console.log(
-      "Orders API failed:",
-      err?.response?.data
-    );
-
-    setOrdersError("Failed to load orders");
+  } catch {
+    setOrdersError("Could not load orders. Try again.");
   } finally {
     setOrdersLoading(false);
   }
 }, []);
 
-    useFocusEffect(
-    useCallback(() => {
-      console.log("Fetching latest cart...");
-      fetchCart();
-    }, [])
-  );
-
-  useEffect(() => {
-    fetchCart();
-  }, []);
-
-  useEffect(() => {
-    if (activeTab === "orders") {
-      fetchOrders();
-    }
-  }, [activeTab]);
+  useFocusEffect(useCallback(() => {
+    if (activeTab === "orders") void fetchOrders();
+    else void fetchCart();
+  }, [activeTab, fetchCart, fetchOrders]));
 
     const onRefresh = () => {
       setRefreshing(true);
@@ -584,12 +494,12 @@ const removeSupplier = async (cartId: string) => {
               {item.supplierName}
             </Text>
             <Text style={{ fontSize: 13, color: "#9CA3AF", marginTop: 2 }}>
-              {item.totalOrdersCompleted} Orders Completed
+              {item.itemCount} {item.itemCount === 1 ? "product line" : "product lines"}
             </Text>
           </View>
           <View
             style={{
-              backgroundColor: item.status === "active" ? "#DCFCE7" : "#ECFCCB",
+              backgroundColor: item.status === "cancelled" ? "#F3F4F6" : "#DCFCE7",
               paddingHorizontal: 12,
               paddingVertical: 6,
               borderRadius: 20,
@@ -597,12 +507,12 @@ const removeSupplier = async (cartId: string) => {
           >
             <Text
               style={{
-                color: item.status === "active" ? "#15803D" : "#65A30D",
+                color: item.status === "cancelled" ? "#4B5563" : "#15803D",
                 fontSize: 12,
                 fontWeight: "700",
               }}
             >
-              {item.status === "active" ? "Approved" : "Delivered"}
+              {item.statusLabel}
             </Text>
           </View>
         </View>
@@ -624,7 +534,7 @@ const removeSupplier = async (cartId: string) => {
         >
           <View style={{ flex: 1, marginRight: 10 }}>
               <Text style={{ fontSize: 11, color: "#9CA3AF" }}>
-                Latest Order Id
+                Order ID
               </Text>
 
               <View
@@ -940,6 +850,7 @@ const removeSupplier = async (cartId: string) => {
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ padding: 20, paddingBottom: 120 }}
+          refreshControl={<RefreshControl refreshing={ordersLoading} onRefresh={fetchOrders} />}
         >
           {/* SEARCH + FILTER ICON */}
           <View style={{ flexDirection: "row", marginBottom: 18 }}>
@@ -957,81 +868,44 @@ const removeSupplier = async (cartId: string) => {
               }}
             >
               <Feather name="search" size={18} color="#9CA3AF" />
-              <TextInput
+                            <TextInput
                 value={searchQuery}
                 onChangeText={setSearchQuery}
-                placeholder='Search "Random kaka"'
+                placeholder="Search by supplier or order ID"
+                accessibilityLabel="Search by supplier or order ID"
                 placeholderTextColor="#9CA3AF"
                 style={{ flex: 1, height: 50, marginLeft: 10 }}
               />
             </View>
-            <TouchableOpacity
-              style={{
-                width: 50,
-                height: 50,
-                borderRadius: 14,
-                backgroundColor: "#fff",
-                justifyContent: "center",
-                alignItems: "center",
-                borderWidth: 1,
-                borderColor: "#E5E7EB",
-              }}
-            >
-              <Ionicons name="options-outline" size={22} color="#15803D" />
-            </TouchableOpacity>
           </View>
 
-          {/* ACTIVE / DELIVERED TABS */}
-          <View style={{ flexDirection: "row", marginBottom: 18 }}>
-            <TouchableOpacity
-              onPress={() => setOrderStatusTab("active")}
-              style={{
-                marginRight: 24,
-                borderBottomWidth: orderStatusTab === "active" ? 2 : 0,
-                borderBottomColor: "#15803D",
-                paddingBottom: 8,
-              }}
-            >
-              <Text
-                style={{
-                  color: orderStatusTab === "active" ? "#15803D" : "#4B5563",
-                  fontWeight: orderStatusTab === "active" ? "700" : "500",
-                }}
-              >
-                Active Orders
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setOrderStatusTab("delivered")}
-              style={{
-                borderBottomWidth: orderStatusTab === "delivered" ? 2 : 0,
-                borderBottomColor: "#15803D",
-                paddingBottom: 8,
-              }}
-            >
-              <Text
-                style={{
-                  color: orderStatusTab === "delivered" ? "#15803D" : "#4B5563",
-                  fontWeight: orderStatusTab === "delivered" ? "700" : "500",
-                }}
-              >
-                Delivered
-              </Text>
-            </TouchableOpacity>
+          <View style={{ flexDirection: "row", gap: 18, marginBottom: 18 }}>
+            {orderTabs.map(({value, label}) => (
+              <TouchableOpacity key={value} accessibilityRole="tab"
+                accessibilityState={{selected: orderStatusTab === value}}
+                onPress={() => setOrderStatusTab(value)}
+                style={{paddingBottom: 8, borderBottomColor: "#15803D",
+                  borderBottomWidth: orderStatusTab === value ? 2 : 0}}>
+                <Text style={{color: orderStatusTab === value ? "#15803D" : "#4B5563",
+                  fontWeight: orderStatusTab === value ? "700" : "500"}}>
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            ))}
           </View>
-
           {/* FILTER CHIPS */}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             style={{ marginBottom: 18 }}
           >
-            {(["This week", "Recent", "This Month", "Custom Date"] as FilterChip[]).map((chip) => {
+            {orderPeriods.map((chip) => {
               const isActive = activeChip === chip;
               return (
                 <TouchableOpacity
                   key={chip}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isActive }}
                   onPress={() => setActiveChip(isActive ? null : chip)}
                   style={{
                     paddingHorizontal: 16,
@@ -1061,11 +935,20 @@ const removeSupplier = async (cartId: string) => {
           </ScrollView>
 
           {/* ORDER CARDS */}
-          {filteredOrders.length === 0 ? (
+          {ordersError ? (
+            <View style={{ paddingVertical: 20, gap: 12 }}>
+              <Text accessibilityRole="alert">{ordersError}</Text>
+              <TouchableOpacity accessibilityRole="button" onPress={fetchOrders}>
+                <Text style={{ color: "#15803D" }}>Retry orders</Text>
+              </TouchableOpacity>
+            </View>
+          ) : ordersLoading && ordersData.length === 0 ? (
+            <ActivityIndicator color="#15803D" />
+          ) : filteredOrders.length === 0 ? (
             <View style={{ alignItems: "center", marginTop: 60 }}>
               <MaterialCommunityIcons name="package-variant" size={64} color="#D1D5DB" />
               <Text style={{ color: "#9CA3AF", marginTop: 16, fontSize: 16 }}>
-                No {orderStatusTab} orders
+                {searchQuery.trim() || activeChip ? "No orders match your filters" : "No " + orderStatusTab + " orders"}
               </Text>
             </View>
           ) : (
