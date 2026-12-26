@@ -1,12 +1,14 @@
 import axios from 'axios';
 import Constants from 'expo-constants';
+import { resolveApiBaseURL } from './apiOrigin';
 import { secureStorage } from '@/lib/secureStorage';
 
 const PUBLIC_ROUTES = ['/api/auth/send-otp', '/api/auth/login'];
 
-const origin = typeof window === 'undefined' ? undefined : window.location.origin;
-const localBrowser = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
-const apiBaseURL = localBrowser ? origin : process.env.EXPO_PUBLIC_API_URL || origin;
+const apiBaseURL = resolveApiBaseURL(
+  typeof window === 'undefined' ? undefined : window,
+  process.env.EXPO_PUBLIC_API_URL,
+);
 
 const axiosInstance = axios.create({
   baseURL: apiBaseURL,

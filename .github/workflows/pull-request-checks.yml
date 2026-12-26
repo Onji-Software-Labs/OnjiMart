@@ -34,3 +34,4 @@ jobs:
           cache-dependency-path: ONJI/package-lock.json
       - run: npm ci
       - run: npx tsc --noEmit --pretty false
+      - run: node --test scripts/api-origin.test.mjs scripts/order-presentation.test.mjs scripts/invoice-document.test.mjs
